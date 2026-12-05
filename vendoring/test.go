@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -36,7 +37,9 @@ func writeTest(root string, r Record) error {
 	b.WriteString(testHeader)
 	b.WriteString("; Each vendored puzzle compiles to the tree hash it had when it was\n")
 	b.WriteString("; added: a copy that drifts, or a compiler that changes, fails here.\n")
-	for _, f := range r.Files {
+	files := slices.Clone(r.Files)
+	slices.SortFunc(files, func(a, b File) int { return strings.Compare(a.Path, b.Path) })
+	for _, f := range files {
 		if f.TreeHash == "" {
 			continue
 		}

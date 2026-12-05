@@ -126,6 +126,9 @@ func TestAdd(t *testing.T) {
 	if b, err := os.ReadFile(filepath.Join(root, "include/pay_truths.clib")); err != nil || string(b) != truths {
 		t.Errorf("include/pay_truths.clib: %q, %v", b, err)
 	}
+	if b, _ := os.ReadFile(filepath.Join(root, TestFile)); strings.Index(string(b), "other.clsp") > strings.Index(string(b), "pay.clsp") {
+		t.Errorf("the generated tests aren't in order of path:\n%s", b)
+	}
 	if !strings.Contains(out.String(), "matches puzzles/pay/pay.clsp.hex") {
 		t.Errorf("report:\n%s", out.String())
 	}
