@@ -290,14 +290,14 @@ func stringArg(args []lang.Value, i int) (string, error) {
 
 func installCLVM(in *lang.Interp) {
 	files := map[string]lang.Value{} // compiled once per interpreter
-	in.Builtin("compile", 1, 1, func(in *lang.Interp, args []lang.Value) (lang.Value, error) {
+	in.Builtin("compile source", func(in *lang.Interp, args []lang.Value) (lang.Value, error) {
 		src, err := stringArg(args, 0)
 		if err != nil {
 			return nil, err
 		}
 		return Compile(in.Dir, src, "")
 	})
-	in.Builtin("compile-file", 1, 1, func(in *lang.Interp, args []lang.Value) (lang.Value, error) {
+	in.Builtin("compile-file path", func(in *lang.Interp, args []lang.Value) (lang.Value, error) {
 		name, err := stringArg(args, 0)
 		if err != nil {
 			return nil, err
@@ -311,7 +311,7 @@ func installCLVM(in *lang.Interp) {
 		}
 		return v, err
 	})
-	in.Builtin("assemble", 1, 1, func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
+	in.Builtin("assemble text", func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
 		src, err := stringArg(args, 0)
 		if err != nil {
 			return nil, err
@@ -323,7 +323,7 @@ func installCLVM(in *lang.Interp) {
 		}
 		return FromNode(a, n), nil
 	})
-	in.Builtin("curry", 1, -1, func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
+	in.Builtin("curry program arguments...", func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
 		for _, v := range args {
 			if _, err := Data(v); err != nil {
 				return nil, err
@@ -331,18 +331,18 @@ func installCLVM(in *lang.Interp) {
 		}
 		return Curry(args[0], args[1:]...), nil
 	})
-	in.Builtin("uncurry", 1, 1, func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
+	in.Builtin("uncurry program", func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
 		mod, curried, ok := Uncurry(args[0])
 		if !ok {
 			return nil, errors.New("not a curried program, (a (q . program) (c (q . argument) ... 1))")
 		}
 		return lang.List(mod, lang.List(curried...)), nil
 	})
-	in.Builtin("tree-hash", 1, 1, func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
+	in.Builtin("tree-hash value", func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
 		h, err := TreeHash(args[0])
 		return lang.Bytes(h[:]), err
 	})
-	in.Builtin("sha256", 0, -1, func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
+	in.Builtin("sha256 atoms...", func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
 		h := sha256.New()
 		for i := range args {
 			a, err := lang.AtomArg(args, i)
@@ -353,23 +353,23 @@ func installCLVM(in *lang.Interp) {
 		}
 		return lang.Bytes(h.Sum(nil)), nil
 	})
-	in.Builtin("run", 2, 2, func(in *lang.Interp, args []lang.Value) (lang.Value, error) {
+	in.Builtin("run program solution", func(in *lang.Interp, args []lang.Value) (lang.Value, error) {
 		out, cost, err := Run(args[0], args[1])
 		in.AddCost(cost)
 		return runResult(out, err), nil
 	})
-	in.Builtin("cost", 2, 2, func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
+	in.Builtin("cost program solution", func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
 		_, cost, err := Run(args[0], args[1])
 		if err != nil {
 			return nil, err
 		}
 		return lang.Int64(int64(cost)), nil
 	})
-	in.Builtin("serialize", 1, 1, func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
+	in.Builtin("serialize value", func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
 		b, err := Serialize(args[0])
 		return lang.Bytes(b), err
 	})
-	in.Builtin("deserialize", 1, 1, func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
+	in.Builtin("deserialize bytes", func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
 		a, err := lang.AtomArg(args, 0)
 		if err != nil {
 			return nil, err

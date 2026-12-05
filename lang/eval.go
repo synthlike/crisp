@@ -22,9 +22,27 @@ type Func struct {
 	Params *Node
 	Body   []*Node
 	Env    *Env
-	// a builtin, with its number of arguments: Max < 0 for any number
+	// a builtin, with its parameters as its signature names them, and
+	// its number of arguments: Max < 0 for any number
 	Builtin  func(in *Interp, args []Value) (Value, error)
+	Args     []string
 	Min, Max int
+}
+
+// Signature is a builtin's call as its signature gives it, such as
+// "(sim/push sim spends [keys])".
+func (f *Func) Signature() string {
+	return "(" + strings.Join(append([]string{f.Name}, f.Args...), " ") + ")"
+}
+
+// ArgName is the name of a builtin's argument i, from 0, without
+// brackets: the rest parameter's name for any argument past the last.
+func (f *Func) ArgName(i int) string {
+	if len(f.Args) == 0 {
+		return ""
+	}
+	i = min(i, len(f.Args)-1)
+	return strings.Trim(f.Args[i], "[]")
 }
 
 // Env holds names and their values. Values are immutable; an Env is
@@ -97,10 +115,33 @@ func (in *Interp) Define(name string, v Value) {
 	in.Globals.Set(name, v)
 }
 
-// Builtin defines a builtin function taking min to max arguments (max < 0
-// for any number).
-func (in *Interp) Builtin(name string, min, max int, fn func(in *Interp, args []Value) (Value, error)) {
-	in.Define(name, &Func{Name: name, Builtin: fn, Min: min, Max: max})
+// Builtin defines a function written in Go.
+//
+// sig is its name and parameters, as a call: optional ones in brackets,
+// alone or in groups, and a last one ending in ... for any number more:
+// "sim/push sim spends [keys]", "coin-id coin-or-parent-id [puzzle-hash
+// amount]", "+ numbers...". The parameters say how many arguments it
+// takes, and errors name them.
+func (in *Interp) Builtin(sig string, fn func(in *Interp, args []Value) (Value, error)) {
+	words := strings.Fields(sig)
+	f := &Func{Name: words[0], Builtin: fn, Args: words[1:]}
+	depth := 0
+	for i, w := range f.Args {
+		optional := depth > 0 || strings.HasPrefix(w, "[")
+		depth += strings.Count(w, "[") - strings.Count(w, "]")
+		switch {
+		case strings.HasSuffix(strings.TrimRight(w, "]"), "..."):
+			if i != len(f.Args)-1 {
+				panic("crisp: in " + sig + ", only the last parameter can take any number")
+			}
+			f.Max = -1
+			continue
+		case !optional:
+			f.Min++
+		}
+		f.Max++
+	}
+	in.Define(f.Name, f)
 }
 
 // AddCost adds CLVM cost to Cost.
@@ -368,7 +409,7 @@ func (in *Interp) Apply(f *Func, args []Value) (Value, error) {
 	defer func() { in.depth-- }()
 	if f.Builtin != nil {
 		if len(args) < f.Min || f.Max >= 0 && len(args) > f.Max {
-			return nil, in.errorf(in.pos, "%s takes %s, not %d", f.Name, arity(f.Min, f.Max), len(args))
+			return nil, in.errorf(in.pos, "%s takes %s, not %d: %s", f.Name, arity(f.Min, f.Max), len(args), f.Signature())
 		}
 		return f.Builtin(in, args)
 	}
@@ -389,6 +430,8 @@ func (in *Interp) Apply(f *Func, args []Value) (Value, error) {
 
 func arity(min, max int) string {
 	switch {
+	case max < 0 && min == 1:
+		return "at least 1 argument"
 	case max < 0:
 		return fmt.Sprintf("at least %d arguments", min)
 	case min == max && min == 1:

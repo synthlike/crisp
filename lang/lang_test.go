@@ -175,7 +175,9 @@ func TestFaults(t *testing.T) {
 		{`(/ 1 0)`, `division by zero`},
 		{`(first ())`, `() is not a pair`},
 		{`(nth '(1) 1)`, `index 1 is outside the list, of 1 elements`},
-		{`(cons 1)`, `cons takes 2 arguments, not 1`},
+		{`(cons 1)`, `cons takes 2 arguments, not 1: (cons first rest)`},
+		{`(substr "abc")`, `substr takes 2 to 3 arguments, not 1: (substr atom start [end])`},
+		{`(-)`, `- takes at least 1 argument, not 0: (- number numbers...)`},
 		{`((fn (a b) a) 1)`, `the arguments (1) don't fit fn's parameters (a b)`},
 		{`(let (((a b) '(1))) a)`, `(1) doesn't fit (a b)`},
 		{`(match 3 (1 "one"))`, `no pattern matches 3: add a _ arm`},
@@ -325,5 +327,36 @@ func TestUse(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: error %v, want %q", c.src, err, c.want)
 		}
+	}
+}
+
+// TestSignatures checks how a builtin's signature gives its number of
+// arguments.
+func TestSignatures(t *testing.T) {
+	nop := func(*Interp, []Value) (Value, error) { return Nil, nil }
+	for _, tc := range []struct {
+		sig      string
+		min, max int
+	}{
+		{"f", 0, 0},
+		{"f a b", 2, 2},
+		{"f a [b]", 1, 2},
+		{"f a [b c]", 1, 3},
+		{"f [a] b", 1, 2},
+		{"f xs...", 0, -1},
+		{"f a xs...", 1, -1},
+		{"f a [xs...]", 1, -1},
+	} {
+		in := New()
+		in.Builtin(tc.sig, nop)
+		v, _ := in.Load("t.crisp", "f")
+		f := v.(*Func)
+		if f.Min != tc.min || f.Max != tc.max || f.Signature() != "("+tc.sig+")" {
+			t.Errorf("%s: %d to %d, %s; want %d to %d", tc.sig, f.Min, f.Max, f.Signature(), tc.min, tc.max)
+		}
+	}
+	f := &Func{Name: "f", Args: []string{"a", "[b]", "xs..."}}
+	if got := []string{f.ArgName(0), f.ArgName(1), f.ArgName(5)}; strings.Join(got, ",") != "a,b,xs..." {
+		t.Errorf("names %v", got)
 	}
 }

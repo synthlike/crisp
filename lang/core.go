@@ -54,7 +54,7 @@ func boolArg(args []Value, i int) (Bool, error) {
 
 func installCore(in *Interp) {
 	arith := func(name string, unit int64, op func(a, b *big.Int) *big.Int) {
-		in.Builtin(name, 0, -1, func(_ *Interp, args []Value) (Value, error) {
+		in.Builtin(name+" numbers...", func(_ *Interp, args []Value) (Value, error) {
 			acc := big.NewInt(unit)
 			for i := range args {
 				n, err := IntArg(args, i)
@@ -68,7 +68,7 @@ func installCore(in *Interp) {
 	}
 	arith("+", 0, func(a, b *big.Int) *big.Int { return new(big.Int).Add(a, b) })
 	arith("*", 1, func(a, b *big.Int) *big.Int { return new(big.Int).Mul(a, b) })
-	in.Builtin("-", 1, -1, func(_ *Interp, args []Value) (Value, error) {
+	in.Builtin("- number numbers...", func(_ *Interp, args []Value) (Value, error) {
 		acc, err := IntArg(args, 0)
 		if err != nil {
 			return nil, err
@@ -88,7 +88,7 @@ func installCore(in *Interp) {
 	})
 	// / and mod round toward negative infinity, as CLVM's do
 	divide := func(name string, pick func(q, m *big.Int) *big.Int) {
-		in.Builtin(name, 2, 2, func(_ *Interp, args []Value) (Value, error) {
+		in.Builtin(name+" a b", func(_ *Interp, args []Value) (Value, error) {
 			a, err := IntArg(args, 0)
 			if err != nil {
 				return nil, err
@@ -113,7 +113,7 @@ func installCore(in *Interp) {
 	divide("mod", func(_, m *big.Int) *big.Int { return m })
 
 	compare := func(name string, ok func(c int) bool) {
-		in.Builtin(name, 2, 2, func(_ *Interp, args []Value) (Value, error) {
+		in.Builtin(name+" a b", func(_ *Interp, args []Value) (Value, error) {
 			a, err := IntArg(args, 0)
 			if err != nil {
 				return nil, err
@@ -129,16 +129,16 @@ func installCore(in *Interp) {
 	compare(">", func(c int) bool { return c > 0 })
 	compare("<=", func(c int) bool { return c <= 0 })
 	compare(">=", func(c int) bool { return c >= 0 })
-	in.Builtin("=", 2, 2, func(_ *Interp, args []Value) (Value, error) {
+	in.Builtin("= a b", func(_ *Interp, args []Value) (Value, error) {
 		return Bool(Equal(args[0], args[1])), nil
 	})
-	in.Builtin("not", 1, 1, func(_ *Interp, args []Value) (Value, error) {
+	in.Builtin("not bool", func(_ *Interp, args []Value) (Value, error) {
 		b, err := boolArg(args, 0)
 		return !b, err
 	})
 
 	// atoms
-	in.Builtin("concat", 0, -1, func(_ *Interp, args []Value) (Value, error) {
+	in.Builtin("concat atoms...", func(_ *Interp, args []Value) (Value, error) {
 		var b []byte
 		hint := HintString
 		for i := range args {
@@ -153,7 +153,7 @@ func installCore(in *Interp) {
 		}
 		return Atom{Bytes: b, Hint: hint}, nil
 	})
-	in.Builtin("substr", 2, 3, func(_ *Interp, args []Value) (Value, error) {
+	in.Builtin("substr atom start [end]", func(_ *Interp, args []Value) (Value, error) {
 		a, err := AtomArg(args, 0)
 		if err != nil {
 			return nil, err
@@ -183,19 +183,19 @@ func installCore(in *Interp) {
 		}
 		return Atom{Bytes: a.Bytes[start:end], Hint: a.Hint}, nil
 	})
-	in.Builtin("strlen", 1, 1, func(_ *Interp, args []Value) (Value, error) {
+	in.Builtin("strlen atom", func(_ *Interp, args []Value) (Value, error) {
 		a, err := AtomArg(args, 0)
 		return Int64(int64(len(a.Bytes))), err
 	})
 	rehint := func(name string, h Hint) {
-		in.Builtin(name, 1, 1, func(_ *Interp, args []Value) (Value, error) {
+		in.Builtin(name+" atom", func(_ *Interp, args []Value) (Value, error) {
 			a, err := AtomArg(args, 0)
 			return Atom{Bytes: a.Bytes, Hint: h}, err
 		})
 	}
 	rehint("int", HintInt)
 	rehint("hex", HintBytes)
-	in.Builtin("str", 0, -1, func(_ *Interp, args []Value) (Value, error) {
+	in.Builtin("str values...", func(_ *Interp, args []Value) (Value, error) {
 		var sb strings.Builder
 		for _, a := range args {
 			sb.WriteString(Display(a))
@@ -204,8 +204,8 @@ func installCore(in *Interp) {
 	})
 
 	// lists
-	in.Builtin("list", 0, -1, func(_ *Interp, args []Value) (Value, error) { return List(args...), nil })
-	in.Builtin("cons", 2, 2, func(_ *Interp, args []Value) (Value, error) { return &Pair{args[0], args[1]}, nil })
+	in.Builtin("list values...", func(_ *Interp, args []Value) (Value, error) { return List(args...), nil })
+	in.Builtin("cons first rest", func(_ *Interp, args []Value) (Value, error) { return &Pair{args[0], args[1]}, nil })
 	pairArg := func(args []Value) (*Pair, error) {
 		p, ok := args[0].(*Pair)
 		if !ok {
@@ -213,34 +213,34 @@ func installCore(in *Interp) {
 		}
 		return p, nil
 	}
-	in.Builtin("first", 1, 1, func(_ *Interp, args []Value) (Value, error) {
+	in.Builtin("first pair", func(_ *Interp, args []Value) (Value, error) {
 		p, err := pairArg(args)
 		if err != nil {
 			return nil, err
 		}
 		return p.First, nil
 	})
-	in.Builtin("rest", 1, 1, func(_ *Interp, args []Value) (Value, error) {
+	in.Builtin("rest pair", func(_ *Interp, args []Value) (Value, error) {
 		p, err := pairArg(args)
 		if err != nil {
 			return nil, err
 		}
 		return p.Rest, nil
 	})
-	in.Builtin("nil?", 1, 1, func(_ *Interp, args []Value) (Value, error) { return Bool(IsNil(args[0])), nil })
-	in.Builtin("pair?", 1, 1, func(_ *Interp, args []Value) (Value, error) {
+	in.Builtin("nil? value", func(_ *Interp, args []Value) (Value, error) { return Bool(IsNil(args[0])), nil })
+	in.Builtin("pair? value", func(_ *Interp, args []Value) (Value, error) {
 		_, ok := args[0].(*Pair)
 		return Bool(ok), nil
 	})
-	in.Builtin("atom?", 1, 1, func(_ *Interp, args []Value) (Value, error) {
+	in.Builtin("atom? value", func(_ *Interp, args []Value) (Value, error) {
 		_, ok := args[0].(Atom)
 		return Bool(ok), nil
 	})
-	in.Builtin("length", 1, 1, func(_ *Interp, args []Value) (Value, error) {
+	in.Builtin("length list", func(_ *Interp, args []Value) (Value, error) {
 		items, err := ListArg(args, 0)
 		return Int64(int64(len(items))), err
 	})
-	in.Builtin("nth", 2, 2, func(_ *Interp, args []Value) (Value, error) {
+	in.Builtin("nth list index", func(_ *Interp, args []Value) (Value, error) {
 		items, err := ListArg(args, 0)
 		if err != nil {
 			return nil, err
@@ -254,7 +254,7 @@ func installCore(in *Interp) {
 		}
 		return items[n.Int64()], nil
 	})
-	in.Builtin("append", 0, -1, func(_ *Interp, args []Value) (Value, error) {
+	in.Builtin("append lists...", func(_ *Interp, args []Value) (Value, error) {
 		var all []Value
 		for i := range args {
 			items, err := ListArg(args, i)
@@ -265,7 +265,7 @@ func installCore(in *Interp) {
 		}
 		return List(all...), nil
 	})
-	in.Builtin("reverse", 1, 1, func(_ *Interp, args []Value) (Value, error) {
+	in.Builtin("reverse list", func(_ *Interp, args []Value) (Value, error) {
 		items, err := ListArg(args, 0)
 		if err != nil {
 			return nil, err
@@ -276,7 +276,7 @@ func installCore(in *Interp) {
 		}
 		return l, nil
 	})
-	in.Builtin("map", 2, 2, func(in *Interp, args []Value) (Value, error) {
+	in.Builtin("map function list", func(in *Interp, args []Value) (Value, error) {
 		f, err := FuncArg(args, 0)
 		if err != nil {
 			return nil, err
@@ -293,7 +293,7 @@ func installCore(in *Interp) {
 		}
 		return List(out...), nil
 	})
-	in.Builtin("filter", 2, 2, func(in *Interp, args []Value) (Value, error) {
+	in.Builtin("filter function list", func(in *Interp, args []Value) (Value, error) {
 		f, err := FuncArg(args, 0)
 		if err != nil {
 			return nil, err
@@ -316,7 +316,7 @@ func installCore(in *Interp) {
 	})
 	// any and all stop at the first item that decides
 	quantifier := func(name string, want bool) {
-		in.Builtin(name, 2, 2, func(in *Interp, args []Value) (Value, error) {
+		in.Builtin(name+" function list", func(in *Interp, args []Value) (Value, error) {
 			f, err := FuncArg(args, 0)
 			if err != nil {
 				return nil, err
@@ -339,7 +339,7 @@ func installCore(in *Interp) {
 	}
 	quantifier("any", true)
 	quantifier("all", false)
-	in.Builtin("member?", 2, 2, func(_ *Interp, args []Value) (Value, error) {
+	in.Builtin("member? value list", func(_ *Interp, args []Value) (Value, error) {
 		items, err := ListArg(args, 1)
 		if err != nil {
 			return nil, err
@@ -351,7 +351,7 @@ func installCore(in *Interp) {
 		}
 		return Bool(false), nil
 	})
-	in.Builtin("range", 1, 2, func(_ *Interp, args []Value) (Value, error) {
+	in.Builtin("range [start] end", func(_ *Interp, args []Value) (Value, error) {
 		var bounds [2]int64
 		for i := range args {
 			n, err := IntArg(args, i)
@@ -373,7 +373,7 @@ func installCore(in *Interp) {
 		}
 		return List(out...), nil
 	})
-	in.Builtin("reduce", 3, 3, func(in *Interp, args []Value) (Value, error) {
+	in.Builtin("reduce function initial list", func(in *Interp, args []Value) (Value, error) {
 		f, err := FuncArg(args, 0)
 		if err != nil {
 			return nil, err
@@ -392,8 +392,8 @@ func installCore(in *Interp) {
 	})
 
 	// results
-	in.Builtin("ok", 1, 1, func(_ *Interp, args []Value) (Value, error) { return &Result{Ok: true, Value: args[0]}, nil })
-	in.Builtin("err", 1, 1, func(_ *Interp, args []Value) (Value, error) { return &Result{Value: args[0]}, nil })
+	in.Builtin("ok value", func(_ *Interp, args []Value) (Value, error) { return &Result{Ok: true, Value: args[0]}, nil })
+	in.Builtin("err value", func(_ *Interp, args []Value) (Value, error) { return &Result{Value: args[0]}, nil })
 	resultArg := func(args []Value) (*Result, error) {
 		r, ok := args[0].(*Result)
 		if !ok {
@@ -401,21 +401,21 @@ func installCore(in *Interp) {
 		}
 		return r, nil
 	}
-	in.Builtin("ok?", 1, 1, func(_ *Interp, args []Value) (Value, error) {
+	in.Builtin("ok? value", func(_ *Interp, args []Value) (Value, error) {
 		r, err := resultArg(args)
 		if err != nil {
 			return nil, err
 		}
 		return Bool(r.Ok), nil
 	})
-	in.Builtin("err?", 1, 1, func(_ *Interp, args []Value) (Value, error) {
+	in.Builtin("err? value", func(_ *Interp, args []Value) (Value, error) {
 		r, err := resultArg(args)
 		if err != nil {
 			return nil, err
 		}
 		return Bool(!r.Ok), nil
 	})
-	in.Builtin("unwrap", 1, 1, func(_ *Interp, args []Value) (Value, error) {
+	in.Builtin("unwrap result", func(_ *Interp, args []Value) (Value, error) {
 		r, err := resultArg(args)
 		if err != nil {
 			return nil, err
@@ -427,7 +427,7 @@ func installCore(in *Interp) {
 	})
 
 	// output and faults
-	in.Builtin("print", 0, -1, func(in *Interp, args []Value) (Value, error) {
+	in.Builtin("print values...", func(in *Interp, args []Value) (Value, error) {
 		parts := make([]string, len(args))
 		for i, a := range args {
 			parts[i] = Display(a)
@@ -435,7 +435,7 @@ func installCore(in *Interp) {
 		fmt.Fprintln(in.Out, strings.Join(parts, " "))
 		return Nil, nil
 	})
-	in.Builtin("fail", 1, -1, func(_ *Interp, args []Value) (Value, error) {
+	in.Builtin("fail message values...", func(_ *Interp, args []Value) (Value, error) {
 		parts := make([]string, len(args))
 		for i, a := range args {
 			parts[i] = Display(a)

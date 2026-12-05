@@ -163,10 +163,10 @@ func keysArg(args []lang.Value, i int) ([]bls.SecretKey, error) {
 }
 
 func installSim(in *lang.Interp) {
-	in.Builtin("sim/new", 0, 0, func(_ *lang.Interp, _ []lang.Value) (lang.Value, error) {
+	in.Builtin("sim/new", func(_ *lang.Interp, _ []lang.Value) (lang.Value, error) {
 		return Sim{sim.New()}, nil
 	})
-	in.Builtin("sim/mint", 3, 3, func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
+	in.Builtin("sim/mint sim puzzle-hash amount", func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
 		s, err := simArg(args)
 		if err != nil {
 			return nil, err
@@ -181,7 +181,7 @@ func installSim(in *lang.Interp) {
 		}
 		return CoinValue(s.Mint(ph, amount)), nil
 	})
-	in.Builtin("spend", 3, 3, func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
+	in.Builtin("spend coin puzzle solution", func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
 		if _, err := Coin(args[0]); err != nil {
 			return nil, err
 		}
@@ -192,7 +192,7 @@ func installSim(in *lang.Interp) {
 		}
 		return lang.List(args...), nil
 	})
-	in.Builtin("sim/push", 2, 3, func(in *lang.Interp, args []lang.Value) (lang.Value, error) {
+	in.Builtin("sim/push sim spends [keys]", func(in *lang.Interp, args []lang.Value) (lang.Value, error) {
 		s, err := simArg(args)
 		if err != nil {
 			return nil, err
@@ -209,7 +209,7 @@ func installSim(in *lang.Interp) {
 		}
 		return push(in, s, spends, keys), nil
 	})
-	in.Builtin("sim/sign", 3, 3, func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
+	in.Builtin("sim/sign sim spends keys", func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
 		s, err := simArg(args)
 		if err != nil {
 			return nil, err
@@ -229,7 +229,7 @@ func installSim(in *lang.Interp) {
 		b := sig.Bytes()
 		return lang.Bytes(b[:]), nil
 	})
-	in.Builtin("sim/push-signed", 3, 3, func(in *lang.Interp, args []lang.Value) (lang.Value, error) {
+	in.Builtin("sim/push-signed sim spends signature", func(in *lang.Interp, args []lang.Value) (lang.Value, error) {
 		s, err := simArg(args)
 		if err != nil {
 			return nil, err
@@ -244,7 +244,7 @@ func installSim(in *lang.Interp) {
 		}
 		return pushSigned(in, s, chia.SpendBundle{CoinSpends: spends, AggregatedSignature: sig}), nil
 	})
-	in.Builtin("sim/farm", 1, 2, func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
+	in.Builtin("sim/farm sim [seconds]", func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
 		s, err := simArg(args)
 		if err != nil {
 			return nil, err
@@ -261,7 +261,7 @@ func installSim(in *lang.Interp) {
 		}
 		return lang.Int64(int64(b.Height)), nil
 	})
-	in.Builtin("sim/coins", 2, 2, func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
+	in.Builtin("sim/coins sim puzzle-hash", func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
 		s, err := simArg(args)
 		if err != nil {
 			return nil, err
@@ -276,7 +276,7 @@ func installSim(in *lang.Interp) {
 		}
 		return lang.List(coins...), nil
 	})
-	in.Builtin("sim/spent?", 2, 2, func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
+	in.Builtin("sim/spent? sim coin", func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
 		s, err := simArg(args)
 		if err != nil {
 			return nil, err
@@ -291,14 +291,14 @@ func installSim(in *lang.Interp) {
 		}
 		return lang.Bool(r.Spent), nil
 	})
-	in.Builtin("sim/height", 1, 1, func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
+	in.Builtin("sim/height sim", func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
 		s, err := simArg(args)
 		if err != nil {
 			return nil, err
 		}
 		return lang.Int64(int64(s.Height())), nil
 	})
-	in.Builtin("sim/time", 1, 1, func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
+	in.Builtin("sim/time sim", func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
 		s, err := simArg(args)
 		if err != nil {
 			return nil, err
