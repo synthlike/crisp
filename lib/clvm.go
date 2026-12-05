@@ -198,13 +198,10 @@ func runResult(out lang.Value, err error) lang.Value {
 	return &lang.Result{Value: lang.List(lang.Keyword("clvm"), lang.String(err.Error()))}
 }
 
-// compiler compiles Chialisp, caching each file's program.
-type compiler struct {
-	files map[string]lang.Value
-}
-
-func (c *compiler) compile(in *lang.Interp, src, file string, includes ...string) (lang.Value, error) {
-	includes = append(includes, filepath.Join(in.Dir, "include"))
+// Compile compiles Chialisp source. file names it in errors; includes
+// are found in the directories given, then in root/include.
+func Compile(root, src, file string, includes ...string) (lang.Value, error) {
+	includes = append(includes, filepath.Join(root, "include"))
 	cc := clsp.NewCompiler(includes...)
 	if file != "" {
 		cc.SourceFile = file
@@ -217,23 +214,22 @@ func (c *compiler) compile(in *lang.Interp, src, file string, includes ...string
 	return FromNode(a, n), nil
 }
 
-func (c *compiler) compileFile(in *lang.Interp, name string) (lang.Value, error) {
+// CompileFile compiles the Chialisp file name, relative to root unless
+// it is absolute, with its includes found next to it and in
+// root/include.
+func CompileFile(root, name string) (lang.Value, error) {
 	path := name
 	if !filepath.IsAbs(path) {
-		path = filepath.Join(in.Dir, name)
-	}
-	if v, ok := c.files[path]; ok {
-		return v, nil
+		path = filepath.Join(root, name)
 	}
 	src, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
-	v, err := c.compile(in, string(src), name, filepath.Dir(path))
+	v, err := Compile(root, string(src), name, filepath.Dir(path))
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", name, err)
 	}
-	c.files[path] = v
 	return v, nil
 }
 
@@ -243,20 +239,27 @@ func stringArg(args []lang.Value, i int) (string, error) {
 }
 
 func installCLVM(in *lang.Interp) {
-	c := &compiler{files: map[string]lang.Value{}}
+	files := map[string]lang.Value{} // compiled once per interpreter
 	in.Builtin("compile", 1, 1, func(in *lang.Interp, args []lang.Value) (lang.Value, error) {
 		src, err := stringArg(args, 0)
 		if err != nil {
 			return nil, err
 		}
-		return c.compile(in, src, "")
+		return Compile(in.Dir, src, "")
 	})
 	in.Builtin("compile-file", 1, 1, func(in *lang.Interp, args []lang.Value) (lang.Value, error) {
 		name, err := stringArg(args, 0)
 		if err != nil {
 			return nil, err
 		}
-		return c.compileFile(in, name)
+		if v, ok := files[name]; ok {
+			return v, nil
+		}
+		v, err := CompileFile(in.Dir, name)
+		if err == nil {
+			files[name] = v
+		}
+		return v, err
 	})
 	in.Builtin("assemble", 1, 1, func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
 		src, err := stringArg(args, 0)
