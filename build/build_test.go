@@ -128,3 +128,18 @@ func TestNoPuzzles(t *testing.T) {
 		t.Errorf("a path outside the project: %v", err)
 	}
 }
+
+// TestAllFailFresh checks a first build whose every puzzle fails reports
+// the failures, not a missing out/.
+func TestAllFailFresh(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, map[string]string{"puzzles/bad.clsp": "(mod () (nope))"})
+	var out bytes.Buffer
+	sum, err := Run(Options{Root: root, Out: &out})
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out.String())
+	}
+	if sum.Failed != 1 || sum.Compiled != 0 {
+		t.Errorf("summary %+v", sum)
+	}
+}

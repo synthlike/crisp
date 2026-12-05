@@ -202,6 +202,9 @@ func writeHashes(out string, hashes map[string]string) error {
 // removeStale removes the compiled files in out of puzzles not in
 // hashes.
 func removeStale(out string, hashes map[string]string) error {
+	if _, err := os.Stat(out); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
 	return filepath.WalkDir(out, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".clsp"+Ext) {
 			return err
