@@ -69,7 +69,7 @@ func flags(name string, stderr io.Writer) *flag.FlagSet {
 
 func newCmd(args []string, stdout, stderr io.Writer) int {
 	fs := flags("new", stderr)
-	noGit := fs.Bool("no-git", false, "don't run git init")
+	noGit := fs.Bool("no-git", false, "don't run git init (it isn't run inside a repository)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}

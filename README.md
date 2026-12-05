@@ -34,7 +34,7 @@ A test's cost is the CLVM cost of the puzzles it runs, plus the full cost
 
 | Command | What it does |
 | --- | --- |
-| `crisp new [-no-git] <dir>` | Start a project: `crisp.toml`, a counter puzzle in `puzzles/`, its tests in `test/`, and chia_puzzles' include files in `include/` |
+| `crisp new [-no-git] <dir>` | Start a project: `crisp.toml`, a counter puzzle in `puzzles/`, its tests in `test/`, and chia_puzzles' include files in `include/`; `git init` unless `-no-git` or the directory is already in a repository |
 | `crisp build [path...]` | Compile the puzzles in `puzzles/`, or the `.clsp` files and directories given, to `out/`. It exits 1 if a puzzle fails to compile |
 | `crisp test [-match re] [-v] [path...]` | Run the tests in `test/`, or in the files and directories given. `-match` selects tests by name; `-v` shows what passing tests print, as failing tests always do. It exits 1 if a test fails |
 | `crisp mutate [-test path] [-match re] [-j n] [-v] [puzzle...]` | Change the puzzles in `puzzles/`, or those given, in small ways, run the tests against each change, and report the changes no test notices ([Mutation testing](#mutation-testing)). It exits 1 if one survives |

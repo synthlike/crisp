@@ -54,4 +54,12 @@ func TestNewGit(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, ".git")); err != nil {
 		t.Skipf("no repository (is git installed?): %v", err)
 	}
+	// a project inside that repository gets none of its own
+	sub := filepath.Join(dir, "sub")
+	if _, err := New(sub, Options{Git: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(sub, ".git")); err == nil {
+		t.Error("a project inside a repository got its own")
+	}
 }

@@ -38,7 +38,8 @@ func FindRoot(dir string) (string, error) {
 
 // Options are how New makes a project.
 type Options struct {
-	// Git runs git init in the project, if git is installed.
+	// Git runs git init in the project, if git is installed and the
+	// project isn't already inside a repository's working tree.
 	Git bool
 }
 
@@ -82,7 +83,7 @@ func New(dir string, opts Options) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	if opts.Git {
+	if opts.Git && !inRepository(dir) {
 		if _, err := exec.LookPath("git"); err == nil {
 			cmd := exec.Command("git", "init", "--quiet")
 			cmd.Dir = dir
@@ -92,4 +93,13 @@ func New(dir string, opts Options) ([]string, error) {
 		}
 	}
 	return written, nil
+}
+
+// inRepository reports whether dir is inside a git working tree, such as
+// a project made among another repository's files.
+func inRepository(dir string) bool {
+	cmd := exec.Command("git", "rev-parse", "--is-inside-work-tree")
+	cmd.Dir = dir
+	out, err := cmd.Output()
+	return err == nil && strings.TrimSpace(string(out)) == "true"
 }
