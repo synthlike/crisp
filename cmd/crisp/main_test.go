@@ -23,6 +23,13 @@ func TestNewThenTest(t *testing.T) {
 		t.Fatalf("new: %d %s %s", code, out, errOut)
 	}
 	t.Chdir("counter/test")
+	code, out, errOut = crisp("build")
+	if code != 0 || !strings.Contains(out, "[OK] puzzles/counter.clsp  ") {
+		t.Fatalf("build: %d\n%s%s", code, out, errOut)
+	}
+	if _, err := os.Stat(filepath.Join("..", "out", "puzzles", "counter.clsp.hex")); err != nil {
+		t.Errorf("build: %v", err)
+	}
 	code, out, errOut = crisp("test")
 	if code != 0 || !strings.Contains(out, "3 tests passed, 0 failed") {
 		t.Fatalf("test: %d\n%s%s", code, out, errOut)
@@ -76,7 +83,7 @@ func TestUsage(t *testing.T) {
 	if code, _, errOut := crisp(); code != 2 || !strings.Contains(errOut, "usage:") {
 		t.Errorf("%d %s", code, errOut)
 	}
-	if code, _, errOut := crisp("build"); code != 2 || !strings.Contains(errOut, `unknown command "build"`) {
+	if code, _, errOut := crisp("forge"); code != 2 || !strings.Contains(errOut, `unknown command "forge"`) {
 		t.Errorf("%d %s", code, errOut)
 	}
 }

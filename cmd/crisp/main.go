@@ -1,5 +1,6 @@
 // Command crisp is a toolkit for developing Chia puzzles: crisp new
-// starts a project, and crisp test runs its tests.
+// starts a project, crisp build compiles its puzzles, and crisp test runs
+// its tests.
 package main
 
 import (
@@ -10,6 +11,7 @@ import (
 	"os"
 	"regexp"
 
+	"github.com/synthlike/crisp/build"
 	"github.com/synthlike/crisp/lang"
 	"github.com/synthlike/crisp/lib"
 	"github.com/synthlike/crisp/project"
@@ -20,6 +22,7 @@ const usage = `crisp develops Chia puzzles.
 
 usage:
   crisp new [-no-git] <dir>              start a project in dir
+  crisp build [path...]                  compile the project's puzzles, or those in path, to out/
   crisp test [-match re] [-v] [path...]  run the project's tests, or those in path
   crisp eval <code>                      evaluate crisp code and print its value
 `
@@ -37,6 +40,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 	switch args[0] {
 	case "new":
 		return newCmd(args[1:], stdout, stderr)
+	case "build":
+		return buildCmd(args[1:], stdout, stderr)
 	case "test":
 		return testCmd(args[1:], stdout, stderr)
 	case "eval":
@@ -76,6 +81,31 @@ func newCmd(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "  %s\n", f)
 	}
 	fmt.Fprintf(stdout, "\nRun its tests:\n  cd %s && crisp test\n", dir)
+	return 0
+}
+
+func buildCmd(args []string, stdout, stderr io.Writer) int {
+	fs := flags("build", stderr)
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	root, err := project.FindRoot(".")
+	if err != nil {
+		fmt.Fprintf(stderr, "crisp: %v\n", err)
+		return 1
+	}
+	sum, err := build.Run(build.Options{Root: root, Paths: fs.Args(), Out: stdout})
+	if errors.Is(err, build.ErrNoPuzzles) {
+		fmt.Fprintln(stderr, "crisp: no puzzles found")
+		return 1
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "crisp: %v\n", err)
+		return 1
+	}
+	if sum.Failed > 0 {
+		return 1
+	}
 	return 0
 }
 

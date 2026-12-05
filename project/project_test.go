@@ -14,7 +14,7 @@ func TestNew(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"crisp.toml", "puzzles/counter.clsp", "test/counter.crisp", "include/condition_codes.clib", "include/curry.clib"} {
+	for _, want := range []string{"crisp.toml", ".gitignore", "puzzles/counter.clsp", "test/counter.crisp", "include/condition_codes.clib", "include/curry.clib"} {
 		if !slices.Contains(files, want) {
 			t.Errorf("New didn't write %s: %v", want, files)
 		}
