@@ -246,7 +246,7 @@ Patterns, in `match`, `let`, parameters and `assert-err`:
 | Results | `ok err ok? err? unwrap` |
 | Output | `print` (shown under the test's logs), `fail` (a fault) |
 | Chialisp | `compile` (source), `compile-file` (path from the project root), `assemble` (CLVM text) |
-| CLVM | `run` (`(ok output)`, `(err (:raise value))` for `(x value)`, `(err (:clvm "message"))` for other failures, as the mempool runs puzzles), `cost`, `curry`, `tree-hash`, `serialize`, `deserialize` |
+| CLVM | `run` (`(ok output)`, `(err (:raise value))` for `(x value)`, `(err (:clvm "message"))` for other failures, as the mempool runs puzzles; the test's cost counts what it spent, even when it fails), `cost`, `curry`, `tree-hash`, `serialize`, `deserialize` |
 | Conditions | each opcode by name: `CREATE_COIN`, `AGG_SIG_ME`, `ASSERT_MY_AMOUNT`, `SEND_MESSAGE`... |
 | Coins | a coin is `(parent-id puzzle-hash amount)`; `coin-id` |
 | Keys | `secret-key` (a test key from a seed), `public-key`, `sign`, `aggregate` (signatures into one), `standard-puzzle` (the standard wallet puzzle of a public key), `standard-solution` (a solution that outputs the conditions given) |
