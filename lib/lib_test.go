@@ -83,3 +83,32 @@ func TestFaults(t *testing.T) {
 		}
 	}
 }
+
+// TestCost checks that run and accepted pushes add their cost, and
+// rejected pushes don't.
+func TestCost(t *testing.T) {
+	in := newInterp(t)
+	if _, err := in.Load("t.crisp", `
+(def anyone 1)
+(def s (sim/new))
+(def coin (sim/mint s (tree-hash anyone) 1000))
+(assert-err (sim/push s (list (spend coin anyone '((73 999))))))`); err != nil {
+		t.Fatal(err)
+	}
+	if in.Cost != 0 {
+		t.Errorf("a rejected push cost %d", in.Cost)
+	}
+	if _, err := in.Load("u.crisp", `(sim/push s (list (spend coin anyone '((73 1000)))))`); err != nil {
+		t.Fatal(err)
+	}
+	pushed := in.Cost
+	if pushed == 0 {
+		t.Error("an accepted push cost nothing")
+	}
+	if _, err := in.Load("v.crisp", `(run '(16 (1 . 1) (1 . 2)) ())`); err != nil {
+		t.Fatal(err)
+	}
+	if in.Cost <= pushed {
+		t.Errorf("run added no cost: %d", in.Cost)
+	}
+}

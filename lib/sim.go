@@ -58,8 +58,9 @@ func errResult(kind string, msg string) lang.Value {
 // push signs spends with keys, and their synthetic keys, and offers the
 // bundle to the simulator: (ok "SUCCESS"), (err (:pending "CODE")) for a
 // bundle kept until it is valid, (err (:mempool "CODE")) for one
-// rejected, and (err (:sign "...")) for a signature no key gives.
-func push(s *sim.Sim, spends []chia.CoinSpend, keys []bls.SecretKey) lang.Value {
+// rejected, and (err (:sign "...")) for a signature no key gives. The
+// cost of a bundle the mempool accepts is added to in's.
+func push(in *lang.Interp, s *sim.Sim, spends []chia.CoinSpend, keys []bls.SecretKey) lang.Value {
 	signer := sign.NewKeySigner()
 	for _, sk := range keys {
 		signer.Add(sk)
@@ -76,6 +77,9 @@ func push(s *sim.Sim, spends []chia.CoinSpend, keys []bls.SecretKey) lang.Value 
 	}
 	status, err := s.PushTx(sb)
 	if err == nil {
+		if conds, err := sim.Validate(sb, sim.MaxTxCost, sim.MempoolMode, s.Network()); err == nil {
+			in.AddCost(conds.Cost)
+		}
 		return &lang.Result{Ok: true, Value: lang.String(status)}
 	}
 	kind := "mempool"
@@ -118,7 +122,7 @@ func installSim(in *lang.Interp) {
 		}
 		return lang.List(args...), nil
 	})
-	in.Builtin("sim/push", 2, 3, func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
+	in.Builtin("sim/push", 2, 3, func(in *lang.Interp, args []lang.Value) (lang.Value, error) {
 		s, err := simArg(args)
 		if err != nil {
 			return nil, err
@@ -149,7 +153,7 @@ func installSim(in *lang.Interp) {
 				keys = append(keys, sk)
 			}
 		}
-		return push(s, spends, keys), nil
+		return push(in, s, spends, keys), nil
 	})
 	in.Builtin("sim/farm", 1, 2, func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
 		s, err := simArg(args)
