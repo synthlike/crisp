@@ -242,7 +242,7 @@ Patterns, in `match`, `let`, parameters and `assert-err`:
 | --- | --- |
 | Numbers | `+ - * / mod` (floored, as CLVM's), `< > <= >=`, `=` (any values), `not` |
 | Atoms | `concat`, `substr`, `strlen`, `sha256`, `int`, `hex` (print an atom as a number or as hex), `str` (text of values) |
-| Lists | `list cons first rest nil? pair? atom? length nth append reverse map filter reduce` |
+| Lists | `list cons first rest nil? pair? atom? length nth append reverse map filter reduce`, `member?` (by `=`), `any` and `all` (with a function that gives `#t` or `#f`), `range` (`(range 3)` is `(0 1 2)`, `(range 2 5)` is `(2 3 4)`) |
 | Results | `ok err ok? err? unwrap` |
 | Output | `print` (shown under the test's logs), `fail` (a fault) |
 | Chialisp | `compile` (source), `compile-file` (path from the project root), `assemble` (CLVM text) |

@@ -304,17 +304,72 @@ func installCore(in *Interp) {
 		}
 		var out []Value
 		for _, v := range items {
-			keep, err := in.Apply(f, []Value{v})
+			keep, err := test(in, f, v)
 			if err != nil {
 				return nil, err
 			}
-			b, ok := keep.(Bool)
-			if !ok {
-				return nil, fmt.Errorf("the function returned %s for %s, not #t or #f", Format(keep), Format(v))
-			}
-			if b {
+			if keep {
 				out = append(out, v)
 			}
+		}
+		return List(out...), nil
+	})
+	// any and all stop at the first item that decides
+	quantifier := func(name string, want bool) {
+		in.Builtin(name, 2, 2, func(in *Interp, args []Value) (Value, error) {
+			f, err := FuncArg(args, 0)
+			if err != nil {
+				return nil, err
+			}
+			items, err := ListArg(args, 1)
+			if err != nil {
+				return nil, err
+			}
+			for _, v := range items {
+				b, err := test(in, f, v)
+				if err != nil {
+					return nil, err
+				}
+				if b == want {
+					return Bool(want), nil
+				}
+			}
+			return Bool(!want), nil
+		})
+	}
+	quantifier("any", true)
+	quantifier("all", false)
+	in.Builtin("member?", 2, 2, func(_ *Interp, args []Value) (Value, error) {
+		items, err := ListArg(args, 1)
+		if err != nil {
+			return nil, err
+		}
+		for _, v := range items {
+			if Equal(v, args[0]) {
+				return Bool(true), nil
+			}
+		}
+		return Bool(false), nil
+	})
+	in.Builtin("range", 1, 2, func(_ *Interp, args []Value) (Value, error) {
+		var bounds [2]int64
+		for i := range args {
+			n, err := IntArg(args, i)
+			if err != nil {
+				return nil, err
+			}
+			if !n.IsInt64() || n.Int64() < -1_000_000 || n.Int64() > 1_000_000 {
+				return nil, fmt.Errorf("%s is too large for a range", n)
+			}
+			bounds[i] = n.Int64()
+		}
+		start, end := bounds[0], bounds[1]
+		if len(args) == 1 {
+			start, end = 0, bounds[0]
+		}
+		var out []Value
+		for i := start; i < end; i++ {
+			out = append(out, Int64(i))
 		}
 		return List(out...), nil
 	})
@@ -387,4 +442,17 @@ func installCore(in *Interp) {
 		}
 		return nil, errors.New(strings.Join(parts, " "))
 	})
+}
+
+// test applies a predicate to v, which must answer #t or #f.
+func test(in *Interp, f *Func, v Value) (bool, error) {
+	r, err := in.Apply(f, []Value{v})
+	if err != nil {
+		return false, err
+	}
+	b, ok := r.(Bool)
+	if !ok {
+		return false, fmt.Errorf("the function returned %s for %s, not #t or #f", Format(r), Format(v))
+	}
+	return bool(b), nil
 }
