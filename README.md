@@ -1,7 +1,8 @@
 # crisp
 
 A toolkit for developing Chia puzzles, in the spirit of Foundry's forge:
-`crisp new` starts a project, and `crisp test` runs its tests. Tests are
+`crisp new` starts a project, `crisp build` compiles its puzzles, and
+`crisp test` runs its tests. Tests are
 written in crisp, a small lisp whose data is CLVM's, so puzzle outputs,
 solutions and curried arguments are ordinary values. Tests compile
 Chialisp with go-clsp, run it on go-clvm, and spend coins in go-chia's
@@ -33,12 +34,29 @@ A test's cost is the CLVM cost of the puzzles it runs, plus the full cost
 | Command | What it does |
 | --- | --- |
 | `crisp new [-no-git] <dir>` | Start a project: `crisp.toml`, a counter puzzle in `puzzles/`, its tests in `test/`, and chia_puzzles' include files in `include/` |
+| `crisp build [path...]` | Compile the puzzles in `puzzles/`, or the `.clsp` files and directories given, to `out/`. It exits 1 if a puzzle fails to compile |
 | `crisp test [-match re] [-v] [path...]` | Run the tests in `test/`, or in the files and directories given. `-match` selects tests by name; `-v` shows what passing tests print, as failing tests always do. It exits 1 if a test fails |
 | `crisp eval <code>` | Evaluate crisp and print the value |
 
-`crisp.toml` marks the project root, and `crisp test` works from any
-directory in the project. Puzzle paths are relative to the root, and
+`crisp.toml` marks the project root, and `crisp build` and `crisp test`
+work from any directory in the project. Puzzle paths are relative to the root, and
 Chialisp `include`s are found next to the puzzle and in `include/`.
+
+`crisp build` writes each puzzle to `out/` at its path in the project,
+as chia_puzzles keeps compiled puzzles: `puzzles/counter.clsp` becomes
+`out/puzzles/counter.clsp.hex`, the hex of the program's serialization.
+`out/hashes.json` maps each puzzle to its tree hash, the hash of the
+uncurried module:
+
+```
+Compiling 1 puzzle
+[OK] puzzles/counter.clsp  399 bytes  0x8b444d9e23794971853f986cc0c86b15bfcd050c0c0eb5bb1b31273617aa5bb7
+Compiled 1 puzzle in 39ms: out/
+```
+
+A puzzle that fails to compile loses its old output, and building every
+puzzle removes the outputs of puzzles that are gone. Projects ignore
+`out/` in git.
 
 ## A test file
 
@@ -148,6 +166,7 @@ code, or `(err (:sign "..."))` for a signature no key gives.
 | --- | --- |
 | `lang` | The reader, values, printer, evaluator and core functions |
 | `lib` | The Chia functions |
+| `build` | Compiles a project's puzzles to `out/` |
 | `runner` | Runs test files and reports them |
 | `project` | Creates projects and finds their root |
 | `cmd/crisp` | The command |
