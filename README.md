@@ -156,12 +156,15 @@ then `>=` and `>` refuse the same spends. A comment marks it, so
 `crisp mutate` can gate CI:
 
 ```lisp
-(assert (> amount 0) (> payout 0) ; mutate: skip boundary
+(assert (> amount 0) ; mutate: skip boundary
+        (> payout 0)
   ...)
 ```
 
 `; mutate: skip` skips every mutant that starts on its line, and
-`; mutate: skip boundary guard` only those kinds.
+`; mutate: skip boundary guard` only those kinds. Give the equivalent
+comparison a line of its own: had `(> payout 0)` shared the line, the
+comment would skip its boundary mutant too, which a test can catch.
 
 Every mutant runs the whole suite, so mutating a large project takes a
 while. Name the puzzles you're working on (`crisp mutate
