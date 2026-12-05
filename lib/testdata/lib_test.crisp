@@ -25,6 +25,16 @@
     (assert-eq (curry add 2) `(2 (1 . ,add) (4 (1 . 2) 1)))
     (assert-eq (run (curry add 2) '(3)) (ok 5))))
 
+(test "uncurrying gives back the program and its arguments"
+  (let ((pay (compile "(mod (PH AMOUNT) (list (list 51 PH AMOUNT)))"))
+        ((mod (ph amount)) (uncurry (curry pay 0xcafe 1000))))
+    (assert-eq mod pay)
+    (assert-eq ph 0xcafe)
+    (assert-eq amount 1000)
+    (assert-eq (uncurry (curry pay)) (list pay ()))
+    ; one level at a time
+    (assert-eq (first (uncurry (curry (curry pay 1) 2))) (curry pay 1))))
+
 (test "a raise is an error to match"
   (assert-err (run (compile "(mod () (x \"boom\"))") ()) (:raise "boom"))
   (assert-err (run (compile "(mod () (x 1 2))") ()) (:raise (1 2))))

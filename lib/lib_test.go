@@ -75,6 +75,8 @@ func TestFaults(t *testing.T) {
 		{`(sim/mint 1 (sha256 1) 1)`, "argument 1 is 1, not a sim"},
 		{`(standard-puzzle 0x01)`, "argument 1 is not a public key"},
 		{`(cost '(8) ())`, "clvm raise"},
+		{`(uncurry (compile "(mod (A) A)"))`, "not a curried program"},
+		{`(uncurry '(2 (1 . 5) (4 (1 . 1) 7)))`, "not a curried program"},
 	} {
 		in := newInterp(t)
 		_, err := in.Load("t.crisp", tc.src)

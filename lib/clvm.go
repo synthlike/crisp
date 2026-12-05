@@ -157,6 +157,46 @@ func Curry(prog lang.Value, args ...lang.Value) lang.Value {
 	return lang.List(a, &lang.Pair{First: q, Rest: prog}, env)
 }
 
+// Uncurry undoes Curry: it gives the program and the arguments curried
+// into it, or false if prog isn't a curried program. As go-chia's
+// Program.Uncurry, it undoes one level of currying.
+func Uncurry(prog lang.Value) (lang.Value, []lang.Value, bool) {
+	isOp := func(v lang.Value, op byte) bool {
+		a, ok := v.(lang.Atom)
+		return ok && len(a.Bytes) == 1 && a.Bytes[0] == op
+	}
+	// quoted is x of (q . x)
+	quoted := func(v lang.Value) (lang.Value, bool) {
+		p, ok := v.(*lang.Pair)
+		if !ok || !isOp(p.First, 1) {
+			return nil, false
+		}
+		return p.Rest, true
+	}
+	items, ok := lang.Items(prog)
+	if !ok || len(items) != 3 || !isOp(items[0], 2) {
+		return nil, nil, false
+	}
+	mod, ok := quoted(items[1])
+	if !ok {
+		return nil, nil, false
+	}
+	var args []lang.Value
+	for env := items[2]; !isOp(env, 1); {
+		e, ok := lang.Items(env)
+		if !ok || len(e) != 3 || !isOp(e[0], 4) {
+			return nil, nil, false
+		}
+		arg, ok := quoted(e[1])
+		if !ok {
+			return nil, nil, false
+		}
+		args = append(args, arg)
+		env = e[2]
+	}
+	return mod, args, true
+}
+
 // Run runs prog on env as the mempool does, returning its output and
 // cost. If prog fails, the cost is what it spent before failing.
 func Run(prog, env lang.Value) (lang.Value, uint64, error) {
@@ -290,6 +330,13 @@ func installCLVM(in *lang.Interp) {
 			}
 		}
 		return Curry(args[0], args[1:]...), nil
+	})
+	in.Builtin("uncurry", 1, 1, func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
+		mod, curried, ok := Uncurry(args[0])
+		if !ok {
+			return nil, errors.New("not a curried program, (a (q . program) (c (q . argument) ... 1))")
+		}
+		return lang.List(mod, lang.List(curried...)), nil
 	})
 	in.Builtin("tree-hash", 1, 1, func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
 		h, err := TreeHash(args[0])
