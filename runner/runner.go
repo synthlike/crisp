@@ -30,11 +30,23 @@ type Options struct {
 	// Verbose shows what every test prints, not only failing tests.
 	Verbose bool
 	Out     io.Writer
+	// Sources replace the puzzle files the tests compile (see
+	// lang.Interp.Sources).
+	Sources map[string]string
 }
 
 // Summary counts the tests run.
 type Summary struct {
 	Files, Passed, Failed int
+	// Failures are the tests that failed.
+	Failures []Failure
+}
+
+// Failure is a test that failed, or a file that failed to load, with
+// Test empty.
+type Failure struct {
+	File, Test string
+	Err        error
 }
 
 // ErrNoTests is Run's error when no test is selected.
@@ -80,15 +92,13 @@ func Run(opts Options) (Summary, error) {
 	start := time.Now()
 	var sum Summary
 	for _, f := range files {
-		p, f2, ran, err := runFile(opts, f)
+		ran, err := runFile(opts, f, &sum)
 		if err != nil {
 			return sum, err
 		}
 		if ran {
 			sum.Files++
 		}
-		sum.Passed += p
-		sum.Failed += f2
 	}
 	if sum.Passed+sum.Failed == 0 {
 		return sum, ErrNoTests
@@ -127,17 +137,18 @@ func indent(s string) string {
 	return "    " + strings.ReplaceAll(s, "\n", "\n    ")
 }
 
-// runFile loads a file and runs its selected tests, reporting whether it
-// had any.
-func runFile(opts Options, path string) (passed, failed int, ran bool, err error) {
+// runFile loads a file and runs its selected tests, adding them to sum
+// and reporting whether it had any.
+func runFile(opts Options, path string, sum *Summary) (ran bool, err error) {
 	name := display(opts.Root, path)
 	src, err := os.ReadFile(path)
 	if err != nil {
-		return 0, 0, false, err
+		return false, err
 	}
 	start := time.Now()
 	in := lang.New()
 	in.Dir = opts.Root
+	in.Sources = opts.Sources
 	lib.Install(in)
 	var out bytes.Buffer
 	in.Out = &out
@@ -146,7 +157,9 @@ func runFile(opts Options, path string) (passed, failed int, ran bool, err error
 		if out.Len() > 0 {
 			fmt.Fprintln(opts.Out, indent(out.String()))
 		}
-		return 0, 1, true, nil
+		sum.Failed++
+		sum.Failures = append(sum.Failures, Failure{File: name, Err: err})
+		return true, nil
 	}
 	var tests []*lang.Test
 	for _, t := range in.Tests {
@@ -155,8 +168,9 @@ func runFile(opts Options, path string) (passed, failed int, ran bool, err error
 		}
 	}
 	if len(tests) == 0 {
-		return 0, 0, false, nil
+		return false, nil
 	}
+	var passed, failed int
 	fmt.Fprintf(opts.Out, "\nRan %d %s for %s\n", len(tests), plural(len(tests), "test", "tests"), name)
 	for _, t := range tests {
 		out.Reset()
@@ -164,6 +178,7 @@ func runFile(opts Options, path string) (passed, failed int, ran bool, err error
 		_, err := in.RunTest(t)
 		if err != nil {
 			failed++
+			sum.Failures = append(sum.Failures, Failure{File: name, Test: t.Name, Err: err})
 			fmt.Fprintf(opts.Out, "[FAIL] %s\n%s\n", t.Name, indent(err.Error()))
 		} else {
 			passed++
@@ -178,5 +193,7 @@ func runFile(opts Options, path string) (passed, failed int, ran bool, err error
 		result = "FAILED"
 	}
 	fmt.Fprintf(opts.Out, "Suite result: %s. %d passed; %d failed; finished in %s\n", result, passed, failed, elapsed(start))
-	return passed, failed, true, nil
+	sum.Passed += passed
+	sum.Failed += failed
+	return true, nil
 }

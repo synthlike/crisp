@@ -218,15 +218,25 @@ func Compile(root, src, file string, includes ...string) (lang.Value, error) {
 // it is absolute, with its includes found next to it and in
 // root/include.
 func CompileFile(root, name string) (lang.Value, error) {
+	return compileFile(root, name, nil)
+}
+
+// compileFile is CompileFile, compiling sources[name] instead of the file
+// if sources has it.
+func compileFile(root, name string, sources map[string]string) (lang.Value, error) {
 	path := name
 	if !filepath.IsAbs(path) {
 		path = filepath.Join(root, name)
 	}
-	src, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
+	src, ok := sources[filepath.Clean(name)]
+	if !ok {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return nil, err
+		}
+		src = string(b)
 	}
-	v, err := Compile(root, string(src), name, filepath.Dir(path))
+	v, err := Compile(root, src, name, filepath.Dir(path))
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", name, err)
 	}
@@ -255,7 +265,7 @@ func installCLVM(in *lang.Interp) {
 		if v, ok := files[name]; ok {
 			return v, nil
 		}
-		v, err := CompileFile(in.Dir, name)
+		v, err := compileFile(in.Dir, name, in.Sources)
 		if err == nil {
 			files[name] = v
 		}

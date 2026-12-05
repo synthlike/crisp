@@ -22,6 +22,9 @@ func write(t *testing.T, root string, files map[string]string) {
 	}
 }
 
+// counts is a summary's counts: files, passed and failed.
+func counts(s Summary) [3]int { return [3]int{s.Files, s.Passed, s.Failed} }
+
 func TestRun(t *testing.T) {
 	root := t.TempDir()
 	write(t, root, map[string]string{
@@ -39,8 +42,11 @@ func TestRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sum != (Summary{Files: 2, Passed: 2, Failed: 1}) {
+	if counts(sum) != [3]int{2, 2, 1} {
 		t.Errorf("summary %+v", sum)
+	}
+	if len(sum.Failures) != 1 || sum.Failures[0].File != "test/add.crisp" || sum.Failures[0].Test != "fails" || sum.Failures[0].Err == nil {
+		t.Errorf("failures %+v", sum.Failures)
 	}
 	text := out.String()
 	for _, want := range []string{
@@ -64,7 +70,7 @@ func TestRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sum != (Summary{Files: 1, Passed: 1}) || !strings.Contains(out.String(), "  Logs:\n    hello\n") {
+	if counts(sum) != [3]int{1, 1, 0} || !strings.Contains(out.String(), "  Logs:\n    hello\n") {
 		t.Errorf("summary %+v, output:\n%s", sum, out.String())
 	}
 
@@ -83,6 +89,28 @@ func TestLoadFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	if sum.Failed != 1 || !strings.Contains(out.String(), "Failed to load test/broken.crisp\n    test/broken.crisp:2:1: this list is not closed") {
+		t.Errorf("summary %+v, output:\n%s", sum, out.String())
+	}
+	if len(sum.Failures) != 1 || sum.Failures[0].File != "test/broken.crisp" || sum.Failures[0].Test != "" {
+		t.Errorf("failures %+v", sum.Failures)
+	}
+}
+
+func TestSources(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, map[string]string{
+		"puzzles/add.clsp": "(mod (A B) (+ A B))",
+		"test/add.crisp": `
+(def add (compile-file "puzzles/add.clsp"))
+(test "adds" (assert-eq (run add '(2 3)) (ok 5)))
+`,
+	})
+	var out bytes.Buffer
+	sum, err := Run(Options{Root: root, Out: &out, Sources: map[string]string{"puzzles/add.clsp": "(mod (A B) (- A B))"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum.Failed != 1 || !strings.Contains(out.String(), "actual:   (ok -1)") {
 		t.Errorf("summary %+v, output:\n%s", sum, out.String())
 	}
 }
@@ -121,7 +149,7 @@ func TestUse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sum != (Summary{Files: 2, Passed: 2}) || strings.Contains(out.String(), "helpers") {
+	if counts(sum) != [3]int{2, 2, 0} || strings.Contains(out.String(), "helpers") {
 		t.Errorf("summary %+v, output:\n%s", sum, out.String())
 	}
 }

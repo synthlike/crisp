@@ -70,6 +70,10 @@ type Interp struct {
 	// Dir is the directory relative to which functions find files: the
 	// project root.
 	Dir string
+	// Sources, if set, replace the files functions read, by their path
+	// relative to Dir, cleaned: compile-file compiles Sources[path]
+	// instead of the file at path. Mutation testing uses it.
+	Sources map[string]string
 
 	loaded  map[string]bool // files by path: false while they load
 	loading []string        // the files loading, each using the next
