@@ -181,7 +181,7 @@ func installSim(in *lang.Interp) {
 		}
 		return CoinValue(s.Mint(ph, amount)), nil
 	})
-	in.Builtin("spend coin puzzle solution", func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
+	in.Builtin("coin/spend coin puzzle solution", func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
 		if _, err := Coin(args[0]); err != nil {
 			return nil, lang.ArgErr(0, err)
 		}

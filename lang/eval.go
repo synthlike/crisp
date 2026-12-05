@@ -120,7 +120,7 @@ func (in *Interp) Define(name string, v Value) {
 //
 // sig is its name and parameters, as a call: optional ones in brackets,
 // alone or in groups, and a last one ending in ... for any number more:
-// "sim/push sim spends [keys]", "coin-id coin-or-parent-id [puzzle-hash
+// "sim/push sim spends [keys]", "coin/id coin-or-parent-id [puzzle-hash
 // amount]", "+ numbers...". The parameters say how many arguments it
 // takes, and errors name them.
 func (in *Interp) Builtin(sig string, fn func(in *Interp, args []Value) (Value, error)) {

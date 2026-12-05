@@ -136,12 +136,12 @@ func installChia(in *lang.Interp) {
 	for name, op := range Opcodes() {
 		in.Define(name, lang.Int64(op))
 	}
-	in.Builtin("coin-id coin-or-parent-id [puzzle-hash amount]", func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
+	in.Builtin("coin/id coin-or-parent-id [puzzle-hash amount]", func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
 		v := args[0]
 		if len(args) == 3 {
 			v = lang.List(args...)
 		} else if len(args) != 1 {
-			return nil, fmt.Errorf("coin-id takes a coin, or its parent ID, puzzle hash and amount")
+			return nil, fmt.Errorf("coin/id takes a coin, or its parent ID, puzzle hash and amount")
 		}
 		c, err := Coin(v)
 		if err != nil && len(args) == 1 {
@@ -153,7 +153,7 @@ func installChia(in *lang.Interp) {
 		id := c.ID()
 		return lang.Bytes(id[:]), nil
 	})
-	in.Builtin("secret-key seed", func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
+	in.Builtin("bls/secret-key seed", func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
 		seed, err := lang.AtomArg(args, 0)
 		if err != nil {
 			return nil, err
@@ -162,7 +162,7 @@ func installChia(in *lang.Interp) {
 		sk, err := bls.KeyGen(h[:])
 		return SecretKey{sk}, err
 	})
-	in.Builtin("public-key secret-key", func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
+	in.Builtin("bls/public-key secret-key", func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
 		sk, err := secretKeyArg(args, 0)
 		if err != nil {
 			return nil, err
@@ -170,7 +170,7 @@ func installChia(in *lang.Interp) {
 		pk := sk.PublicKey().Bytes()
 		return lang.Bytes(pk[:]), nil
 	})
-	in.Builtin("sign secret-key message", func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
+	in.Builtin("bls/sign secret-key message", func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
 		sk, err := secretKeyArg(args, 0)
 		if err != nil {
 			return nil, err
@@ -182,7 +182,7 @@ func installChia(in *lang.Interp) {
 		sig := bls.Sign(sk, msg.Bytes).Bytes()
 		return lang.Bytes(sig[:]), nil
 	})
-	in.Builtin("aggregate signatures...", func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
+	in.Builtin("bls/aggregate signatures...", func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
 		sigs := make([]bls.Signature, len(args))
 		for i := range args {
 			var err error
@@ -193,14 +193,14 @@ func installChia(in *lang.Interp) {
 		sig := bls.Aggregate(sigs...).Bytes()
 		return lang.Bytes(sig[:]), nil
 	})
-	in.Builtin("standard-puzzle public-key", func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
+	in.Builtin("standard/puzzle public-key", func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
 		pk, err := publicKeyArg(args, 0)
 		if err != nil {
 			return nil, err
 		}
 		return FromProgram(standard.New(pk).Puzzle())
 	})
-	in.Builtin("standard-solution conditions", func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
+	in.Builtin("standard/solution conditions", func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
 		if _, err := lang.ListArg(args, 0); err != nil {
 			return nil, err
 		}
