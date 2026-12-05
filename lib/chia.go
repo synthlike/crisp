@@ -74,6 +74,18 @@ func secretKeyArg(args []lang.Value, i int) (bls.SecretKey, error) {
 	return sk.Key, nil
 }
 
+func signatureArg(args []lang.Value, i int) (bls.Signature, error) {
+	a, err := lang.AtomArg(args, i)
+	if err != nil {
+		return bls.Signature{}, err
+	}
+	sig, err := bls.SignatureFromBytes(a.Bytes)
+	if err != nil {
+		return bls.Signature{}, fmt.Errorf("argument %d is not a signature: %w", i+1, err)
+	}
+	return sig, nil
+}
+
 func publicKeyArg(args []lang.Value, i int) (bls.PublicKey, error) {
 	a, err := lang.AtomArg(args, i)
 	if err != nil {
@@ -144,6 +156,17 @@ func installChia(in *lang.Interp) {
 			return nil, err
 		}
 		sig := bls.Sign(sk, msg.Bytes).Bytes()
+		return lang.Bytes(sig[:]), nil
+	})
+	in.Builtin("aggregate", 0, -1, func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
+		sigs := make([]bls.Signature, len(args))
+		for i := range args {
+			var err error
+			if sigs[i], err = signatureArg(args, i); err != nil {
+				return nil, err
+			}
+		}
+		sig := bls.Aggregate(sigs...).Bytes()
 		return lang.Bytes(sig[:]), nil
 	})
 	in.Builtin("standard-puzzle", 1, 1, func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {

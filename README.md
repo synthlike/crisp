@@ -169,8 +169,8 @@ Patterns, in `match`, `let`, parameters and `assert-err`:
 | CLVM | `run` (`(ok output)`, `(err (:raise value))` for `(x value)`, `(err (:clvm "message"))` for other failures, as the mempool runs puzzles), `cost`, `curry`, `tree-hash`, `serialize`, `deserialize` |
 | Conditions | each opcode by name: `CREATE_COIN`, `AGG_SIG_ME`, `ASSERT_MY_AMOUNT`, `SEND_MESSAGE`... |
 | Coins | a coin is `(parent-id puzzle-hash amount)`; `coin-id` |
-| Keys | `secret-key` (a test key from a seed), `public-key`, `sign`, `standard-puzzle` (the standard wallet puzzle of a public key), `standard-solution` (a solution that outputs the conditions given) |
-| Simulator | `sim/new`, `sim/mint`, `spend` (`(coin puzzle solution)`), `sim/push`, `sim/farm` (optionally after some seconds), `sim/coins` (unspent, by puzzle hash), `sim/spent?`, `sim/height`, `sim/time` |
+| Keys | `secret-key` (a test key from a seed), `public-key`, `sign`, `aggregate` (signatures into one), `standard-puzzle` (the standard wallet puzzle of a public key), `standard-solution` (a solution that outputs the conditions given) |
+| Simulator | `sim/new`, `sim/mint`, `spend` (`(coin puzzle solution)`), `sim/push`, `sim/sign`, `sim/push-signed`, `sim/farm` (optionally after some seconds), `sim/coins` (unspent, by puzzle hash), `sim/spent?`, `sim/height`, `sim/time` |
 
 `(sim/push s spends [keys])` signs what the spends' `AGG_SIG_*`
 conditions require with the keys and their synthetic keys, then gives
@@ -179,6 +179,14 @@ holds back, as one waiting on a height lock or spending a coin a bundle
 in the mempool spends (`MEMPOOL_CONFLICT`), `(err (:mempool "CODE"))` for
 one rejected with chia's error code, or `(err (:sign "..."))` for a
 signature no key gives.
+
+To treat signatures as data, as when each owner of a multisig signs on
+their own device, `(sim/sign s spends keys)` signs what the keys can of
+what the spends' `AGG_SIG_*` conditions require, and gives the
+signature. `(aggregate sig...)` combines signatures, and
+`(sim/push-signed s spends signature)` pushes a bundle with a signature,
+with the results of `sim/push`. A signature can then be pushed again, on
+another bundle, to show it replays or doesn't.
 
 ## Packages
 

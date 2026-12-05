@@ -110,3 +110,37 @@
   (assert (not (= (public-key (secret-key 1)) (public-key (secret-key 2)))))
   (assert-eq (strlen (public-key (secret-key 1))) 48)
   (assert-eq (strlen (sign (secret-key 1) "msg")) 96))
+
+(test "each key signs its part, and the parts aggregate"
+  (let ((s (sim/new))
+        (alice (secret-key "alice"))
+        (bob (secret-key "bob"))
+        (both (curry (compile "(mod (A B) (list (list 50 A \"go\") (list 50 B \"go\")))")
+                     (public-key alice) (public-key bob)))
+        (coin (sim/mint s (tree-hash both) 1000))
+        (spends (list (spend coin both ())))
+        (alice-part (sim/sign s spends (list alice)))
+        (bob-part (sim/sign s spends (list bob))))
+    (assert-eq (strlen alice-part) 96)
+    (assert-err (sim/push-signed s spends alice-part) (:mempool "BAD_AGGREGATE_SIGNATURE"))
+    (assert-eq (sim/push-signed s spends (aggregate alice-part bob-part)) (ok "SUCCESS"))))
+
+(test "an AGG_SIG_UNSAFE signature replays on another coin, and an AGG_SIG_ME one doesn't"
+  (let ((s (sim/new))
+        (alice (secret-key "alice"))
+        (unsafe (curry (compile "(mod (PK) (list (list 49 PK \"pay\")))") (public-key alice)))
+        (me (curry (compile "(mod (PK) (list (list 50 PK \"pay\")))") (public-key alice)))
+        (u1 (sim/mint s (tree-hash unsafe) 1))
+        (u2 (sim/mint s (tree-hash unsafe) 2))
+        (m1 (sim/mint s (tree-hash me) 1))
+        (m2 (sim/mint s (tree-hash me) 2))
+        (u-sig (sim/sign s (list (spend u1 unsafe ())) (list alice)))
+        (m-sig (sim/sign s (list (spend m1 me ())) (list alice))))
+    (assert-eq (sim/push-signed s (list (spend u1 unsafe ())) u-sig) (ok "SUCCESS"))
+    (assert-eq (sim/push-signed s (list (spend u2 unsafe ())) u-sig) (ok "SUCCESS"))
+    (assert-eq (sim/push-signed s (list (spend m1 me ())) m-sig) (ok "SUCCESS"))
+    (assert-err (sim/push-signed s (list (spend m2 me ())) m-sig) (:mempool "BAD_AGGREGATE_SIGNATURE"))))
+
+(test "a signature is 96 bytes"
+  (assert-eq (strlen (aggregate)) 96)
+  (assert-eq (aggregate (sign (secret-key 1) "m")) (sign (secret-key 1) "m")))

@@ -55,19 +55,45 @@ func errResult(kind string, msg string) lang.Value {
 	return &lang.Result{Value: lang.List(lang.Keyword(kind), lang.String(msg))}
 }
 
-// push signs spends with keys, and their synthetic keys, and offers the
-// bundle to the simulator: (ok "SUCCESS"), (err (:pending "CODE")) for a
-// bundle the mempool holds back, waiting on a height lock or conflicting
-// with a bundle it has, (err (:mempool "CODE")) for one
-// rejected, and (err (:sign "...")) for a signature no key gives. The
-// cost of a bundle the mempool accepts is added to in's.
-func push(in *lang.Interp, s *sim.Sim, spends []chia.CoinSpend, keys []bls.SecretKey) lang.Value {
+// signer is a signer with keys and their synthetic keys, as standard
+// puzzles need.
+func signer(keys []bls.SecretKey) *sign.KeySigner {
 	signer := sign.NewKeySigner()
 	for _, sk := range keys {
 		signer.Add(sk)
 		signer.Add(standard.SyntheticSecretKey(sk))
 	}
-	sb, err := sign.SpendBundle(context.Background(), spends, s.Network(), signer)
+	return signer
+}
+
+// partialSign signs what spends' AGG_SIG_* conditions require that keys,
+// or their synthetic keys, can sign, and aggregates the signatures.
+func partialSign(s *sim.Sim, spends []chia.CoinSpend, keys []bls.SecretKey) (bls.Signature, error) {
+	reqs, err := sign.RequiredSignatures(spends, s.Network())
+	if err != nil {
+		return bls.Signature{}, err
+	}
+	signer := signer(keys)
+	var sigs []bls.Signature
+	for _, r := range reqs {
+		sig, err := signer.Sign(context.Background(), []sign.Required{r})
+		var missing *sign.MissingKeyError
+		if errors.As(err, &missing) {
+			continue
+		}
+		if err != nil {
+			return bls.Signature{}, err
+		}
+		sigs = append(sigs, sig...)
+	}
+	return bls.Aggregate(sigs...), nil
+}
+
+// push signs spends with keys, and their synthetic keys, and offers the
+// bundle to the simulator, as pushSigned does, or gives (err (:sign
+// "...")) for a signature no key gives.
+func push(in *lang.Interp, s *sim.Sim, spends []chia.CoinSpend, keys []bls.SecretKey) lang.Value {
+	sb, err := sign.SpendBundle(context.Background(), spends, s.Network(), signer(keys))
 	var missing *sign.MissingKeyError
 	switch {
 	case errors.As(err, &missing):
@@ -76,6 +102,15 @@ func push(in *lang.Interp, s *sim.Sim, spends []chia.CoinSpend, keys []bls.Secre
 		// a puzzle that fails to run: let the simulator say why
 		sb = chia.SpendBundle{CoinSpends: spends, AggregatedSignature: bls.Aggregate()}
 	}
+	return pushSigned(in, s, sb)
+}
+
+// pushSigned offers a signed bundle to the simulator: (ok "SUCCESS"),
+// (err (:pending "CODE")) for a bundle the mempool holds back, waiting on
+// a height lock or conflicting with a bundle it has, and (err (:mempool
+// "CODE")) for one rejected. The cost of a bundle the mempool accepts is
+// added to in's.
+func pushSigned(in *lang.Interp, s *sim.Sim, sb chia.SpendBundle) lang.Value {
 	status, err := s.PushTx(sb)
 	if err == nil {
 		if conds, err := sim.Validate(sb, sim.MaxTxCost, sim.MempoolMode, s.Network()); err == nil {
@@ -91,6 +126,40 @@ func push(in *lang.Interp, s *sim.Sim, spends []chia.CoinSpend, keys []bls.Secre
 		return errResult(kind, code.String())
 	}
 	return errResult(kind, err.Error())
+}
+
+// spendsArg is the spends of argument i.
+func spendsArg(args []lang.Value, i int) ([]chia.CoinSpend, error) {
+	items, err := lang.ListArg(args, i)
+	if err != nil {
+		return nil, err
+	}
+	var spends []chia.CoinSpend
+	for _, v := range items {
+		cs, err := CoinSpend(v)
+		if err != nil {
+			return nil, err
+		}
+		spends = append(spends, cs)
+	}
+	return spends, nil
+}
+
+// keysArg is the secret keys of argument i.
+func keysArg(args []lang.Value, i int) ([]bls.SecretKey, error) {
+	ks, err := lang.ListArg(args, i)
+	if err != nil {
+		return nil, err
+	}
+	var keys []bls.SecretKey
+	for j := range ks {
+		sk, err := secretKeyArg(ks, j)
+		if err != nil {
+			return nil, fmt.Errorf("the keys: %w", err)
+		}
+		keys = append(keys, sk)
+	}
+	return keys, nil
 }
 
 func installSim(in *lang.Interp) {
@@ -128,33 +197,52 @@ func installSim(in *lang.Interp) {
 		if err != nil {
 			return nil, err
 		}
-		items, err := lang.ListArg(args, 1)
+		spends, err := spendsArg(args, 1)
 		if err != nil {
 			return nil, err
 		}
-		var spends []chia.CoinSpend
-		for _, v := range items {
-			cs, err := CoinSpend(v)
-			if err != nil {
-				return nil, err
-			}
-			spends = append(spends, cs)
-		}
 		var keys []bls.SecretKey
 		if len(args) == 3 {
-			ks, err := lang.ListArg(args, 2)
-			if err != nil {
+			if keys, err = keysArg(args, 2); err != nil {
 				return nil, err
-			}
-			for i := range ks {
-				sk, err := secretKeyArg(ks, i)
-				if err != nil {
-					return nil, fmt.Errorf("the keys: %w", err)
-				}
-				keys = append(keys, sk)
 			}
 		}
 		return push(in, s, spends, keys), nil
+	})
+	in.Builtin("sim/sign", 3, 3, func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
+		s, err := simArg(args)
+		if err != nil {
+			return nil, err
+		}
+		spends, err := spendsArg(args, 1)
+		if err != nil {
+			return nil, err
+		}
+		keys, err := keysArg(args, 2)
+		if err != nil {
+			return nil, err
+		}
+		sig, err := partialSign(s, spends, keys)
+		if err != nil {
+			return nil, err
+		}
+		b := sig.Bytes()
+		return lang.Bytes(b[:]), nil
+	})
+	in.Builtin("sim/push-signed", 3, 3, func(in *lang.Interp, args []lang.Value) (lang.Value, error) {
+		s, err := simArg(args)
+		if err != nil {
+			return nil, err
+		}
+		spends, err := spendsArg(args, 1)
+		if err != nil {
+			return nil, err
+		}
+		sig, err := signatureArg(args, 2)
+		if err != nil {
+			return nil, err
+		}
+		return pushSigned(in, s, chia.SpendBundle{CoinSpends: spends, AggregatedSignature: sig}), nil
 	})
 	in.Builtin("sim/farm", 1, 2, func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
 		s, err := simArg(args)
