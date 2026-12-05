@@ -1,72 +1,78 @@
 # crisp
 
-A toolkit for developing Chia puzzles, in the spirit of Foundry's forge:
-`crisp new` starts a project, `crisp add` copies in chia's puzzles,
-`crisp build` compiles its puzzles, `crisp test` runs its tests, and
-`crisp mutate` checks that the tests would notice a broken puzzle. Tests are
-written in crisp, a small lisp whose data is CLVM's, so puzzle outputs,
-solutions and curried arguments are ordinary values. Tests compile
-Chialisp with go-clsp, run it on go-clvm, and spend coins in go-chia's
-simulator, which validates bundles as a node's mempool does.
+Crisp is a toolkit for building and testing Chialisp puzzles. Compile a puzzle,
+check the conditions it emits, and spend coins against it in a local Chia
+simulator. Tests are written in Crisp, a small Lisp that uses the same data
+as CLVM, so puzzle outputs and solutions can go straight into assertions.
 
-## Get started
+## Quick start
 
-go-clvm, go-clsp and go-chia are not published yet: check them out next
-to this repository, then install the command:
+Install Crisp with Go 1.27 or newer.
 
 ```sh
-go install ./cmd/crisp
+go install github.com/synthlike/crisp/cmd/crisp@v0.1.0
+```
+
+Make sure your Go binary directory is on your `PATH`. It defaults to
+`$(go env GOPATH)/bin` when `GOBIN` is unset.
+
+```sh
 crisp new counter
 cd counter
+crisp build
 crisp test
 ```
 
-```
+The starter project puts a counter puzzle in `puzzles/counter.clsp` and
+its tests in `test/counter.crisp`. The tests check the puzzle's output,
+spend a coin in the simulator, and verify that the simulator rejects a
+spend that claims the wrong amount.
+
+```text
 Ran 3 tests for test/counter.crisp
 [PASS] a spend recreates the counter with the next count (cost: 19849)
 [PASS] the coin moves to the next count on chain (cost: 7879846)
 [PASS] a spend that lies about the amount is rejected (cost: 0)
-Suite result: ok. 3 passed; 0 failed; finished in 43ms
+Suite result: ok. 3 passed; 0 failed; finished in 40.5ms
+
+Ran 1 test suite in 40.5ms: 3 tests passed, 0 failed (3 total tests)
 ```
 
-A test's cost is the CLVM cost of the puzzles it runs, plus the full cost
-(bytes, execution and conditions) of the bundles the simulator accepts.
+## Commands
 
-| Command | What it does |
+| Command | Use it to |
 | --- | --- |
-| `crisp new [-no-git] <dir>` | Start a project: `crisp.toml`, a counter puzzle in `puzzles/`, its tests in `test/`, and chia_puzzles' include files in `include/`; `git init` unless `-no-git` or the directory is already in a repository |
-| `crisp add -from <folder\|url[@commit]> [-dir d] <puzzle...>` | Copy puzzles from another project, such as chia_puzzles, with the include files they need, check each compiles to the program the source keeps, and record them in `crisp.toml` ([Chia's puzzles](#chias-puzzles)) |
-| `crisp build [path...]` | Compile the puzzles in `puzzles/`, or the `.clsp` files and directories given, to `out/`. It exits 1 if a puzzle fails to compile |
-| `crisp test [-match re] [-v] [path...]` | Run the tests in `test/`, or in the files and directories given. `-match` selects tests by name; `-v` shows what passing tests print, as failing tests always do. It exits 1 if a test fails |
-| `crisp mutate [-test path] [-match re] [-j n] [-v] [puzzle...]` | Change the puzzles in `puzzles/` (less those `crisp add` copied in), or those given, in small ways, run the tests against each change, and report the changes no test notices ([Mutation testing](#mutation-testing)). It exits 1 if one survives |
-| `crisp eval <code>` | Evaluate crisp and print the value |
+| `crisp new <dir>` | Create a starter project. Pass `-no-git` to skip Git initialization. |
+| `crisp build [path...]` | Compile Chialisp puzzles and write their bytecode and tree hashes to `out/`. |
+| `crisp test [path...]` | Run Crisp tests. Use `-match` to filter by name or `-v` to see logs from passing tests. |
+| `crisp add -from <source> <puzzle...>` | Copy puzzles and their includes from a local folder or Git repository. [Vendoring guide](#chias-puzzles) |
+| `crisp mutate [puzzle...]` | Find small puzzle changes that your tests let through. [Mutation testing](#mutation-testing) |
+| `crisp eval <code>` | Evaluate a Crisp expression from the command line. |
 
-`crisp.toml` marks the project root, and `crisp build` and `crisp test`
-work from any directory in the project. Puzzle paths are relative to the root, and
-Chialisp `include`s are found next to the puzzle and in `include/`.
+Run `crisp help` for the command list and `crisp test -h` for test flags.
+A failed build or test, or a surviving mutant, gives a nonzero exit status.
 
-`crisp build` writes each puzzle to `out/` at its path in the project,
-as chia_puzzles keeps compiled puzzles: `puzzles/counter.clsp` becomes
-`out/puzzles/counter.clsp.hex`, the hex of the program's serialization.
-`out/hashes.json` maps each puzzle to its tree hash, the hash of the
-uncurried module:
+## Project layout
 
-```
-Compiling 1 puzzle
-[OK] puzzles/counter.clsp  399 bytes  0x8b444d9e23794971853f986cc0c86b15bfcd050c0c0eb5bb1b31273617aa5bb7
-Compiled 1 puzzle in 39ms: out/
-```
+Run `crisp build` and `crisp test` from anywhere under the directory that
+contains `crisp.toml`. Puzzle paths are relative to that directory.
 
-A puzzle that fails to compile loses its old output, and building every
-puzzle removes the outputs of puzzles that are gone. Projects ignore
-`out/` in git.
+| Path | What goes there |
+| --- | --- |
+| `puzzles/` | Chialisp source files (`.clsp`). |
+| `include/` | Shared Chialisp includes. Crisp also looks beside the puzzle. |
+| `test/` | Crisp test files (`.crisp`). |
+| `out/` | Compiled puzzles, such as `out/puzzles/counter.clsp.hex`, and their tree hashes in `out/hashes.json`. |
+
+A full build removes stale outputs when source files disappear. If a
+puzzle fails to compile, Crisp removes its old output. The starter
+project ignores `out/` in Git.
 
 ## Chia's puzzles
 
-A project that uses chia's puzzles, such as the singleton top layer or
-CATs, needs them compiled exactly as chia deploys them, or every puzzle
-hash is wrong. `crisp add` copies them from chia_puzzles, or any
-project laid out like it, given as a folder or a git URL:
+Puzzles such as the singleton top layer and CATs need to compile to
+the same program Chia deploys so their tree hashes match. `crisp add`
+can copy them from a local checkout or a Git URL.
 
 ```sh
 crisp add -from ~/src/chia_puzzles settlement_payments cat_v2
@@ -110,7 +116,11 @@ left as it was. `test/vendored.crisp` is generated from it, a test per
 puzzle that it still compiles to that hash, so a copy that drifts or a
 compiler that changes fails a test.
 
-## A test file
+## Write a test
+
+The first test below checks the conditions returned by the puzzle. The
+second mints a coin and checks the simulator's rejection of an invalid
+spend. Save your own tests under `test/` and run `crisp test`.
 
 ```lisp
 (def counter-mod (compile-file "puzzles/counter.clsp"))
@@ -129,6 +139,9 @@ compiler that changes fails a test.
     (assert-err (sim/push s (list (coin/spend coin (counter 0) '(999))))
                 (:mempool "ASSERT_MY_AMOUNT_FAILED"))))
 ```
+
+The reported cost includes direct CLVM execution and the full cost of
+bundles the simulator accepts, including bytes and conditions.
 
 A test passes if its body finishes without a fault, and its value is
 neither `#f` nor an `(err ...)`. Each file runs in its own interpreter,
