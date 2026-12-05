@@ -1,5 +1,153 @@
 # crisp
 
 A toolkit for developing Chia puzzles, in the spirit of Foundry's forge:
-`crisp new` starts a project, and `crisp test` runs its tests, written in
-crisp, a small lisp whose data is CLVM's.
+`crisp new` starts a project, and `crisp test` runs its tests. Tests are
+written in crisp, a small lisp whose data is CLVM's, so puzzle outputs,
+solutions and curried arguments are ordinary values. Tests compile
+Chialisp with go-clsp, run it on go-clvm, and spend coins in go-chia's
+simulator, which validates bundles as a node's mempool does.
+
+## Get started
+
+go-clvm, go-clsp and go-chia are not published yet: check them out next
+to this repository, then install the command:
+
+```sh
+go install ./cmd/crisp
+crisp new counter
+cd counter
+crisp test
+```
+
+```
+Ran 3 tests for test/counter.crisp
+[PASS] a spend recreates the counter with the next count (cost: 19849)
+[PASS] the coin moves to the next count on chain (cost: 7879846)
+[PASS] a spend that lies about the amount is rejected (cost: 0)
+Suite result: ok. 3 passed; 0 failed; finished in 43ms
+```
+
+A test's cost is the CLVM cost of the puzzles it runs, plus the full cost
+(bytes, execution and conditions) of the bundles the simulator accepts.
+
+| Command | What it does |
+| --- | --- |
+| `crisp new [-no-git] <dir>` | Start a project: `crisp.toml`, a counter puzzle in `puzzles/`, its tests in `test/`, and chia_puzzles' include files in `include/` |
+| `crisp test [-match re] [-v] [path...]` | Run the tests in `test/`, or in the files and directories given. `-match` selects tests by name; `-v` shows what passing tests print, as failing tests always do. It exits 1 if a test fails |
+| `crisp eval <code>` | Evaluate crisp and print the value |
+
+`crisp.toml` marks the project root, and `crisp test` works from any
+directory in the project. Puzzle paths are relative to the root, and
+Chialisp `include`s are found next to the puzzle and in `include/`.
+
+## A test file
+
+```lisp
+(def counter-mod (compile-file "puzzles/counter.clsp"))
+
+(def (counter count)
+  (curry counter-mod (tree-hash counter-mod) count))
+
+(test "a spend recreates the counter with the next count"
+  (assert-eq (run (counter 1) '(100))
+             (ok `((,ASSERT_MY_AMOUNT 100)
+                   (,CREATE_COIN ,(tree-hash (counter 2)) 100)))))
+
+(test "a spend that lies about the amount is rejected"
+  (let ((s (sim/new))
+        (coin (sim/mint s (tree-hash (counter 0)) 1000)))
+    (assert-err (sim/push s (list (spend coin (counter 0) '(999))))
+                (:mempool "ASSERT_MY_AMOUNT_FAILED"))))
+```
+
+A test passes if its body finishes without a fault, and its value is
+neither `#f` nor an `(err ...)`. Each file runs in its own interpreter,
+and its tests run in order.
+
+## The language
+
+crisp has immutable
+values, conditions that take only booleans, and failures as `(ok ...)` and
+`(err ...)` values that must be handled. Its data is CLVM's.
+
+### Values
+
+| Value | Written | Notes |
+| --- | --- | --- |
+| atom | `42`, `-7`, `1_000`, `1.5xch`, `0xcafe`, `"text"`, `()` | bytes, as in CLVM. `1.5xch` is 1,500,000,000,000 mojos. An atom remembers how it was written, to print the same way, but atoms are equal when their bytes are: `0`, `""` and `()` are one atom, and `(= 1 0x01)` |
+| pair, list | `'(1 2 . 3)`, `(list 1 2)`, `(cons 1 2)` | a list ends in `()`. `[ ]` read as `( )` |
+| boolean | `#t`, `#f` | `if`, `cond`, `and`, `or`, `assert` and `filter` take only booleans: test an atom with `nil?` or `=` |
+| keyword | `:raise` | stands for itself |
+| result | `(ok v)`, `(err e)` | an outcome a test may expect |
+| function | `(fn (x) ...)`, `(def (f x) ...)` | |
+
+Atoms print as CLVM's tools print them unless written otherwise. When a
+value goes into CLVM, `#t` becomes `1`, `#f` becomes `()` and a keyword
+the atom of its name; a function or a simulator can't.
+
+`'x` quotes data, as Chialisp's `q` does: symbols become the atoms of
+their names, so `'(CREATE_COIN)` is the text, not 51. A quasiquote builds
+data around values: `` `((,CREATE_COIN ,ph ,amount) ,@more) ``.
+
+### Forms
+
+| Form | Meaning |
+| --- | --- |
+| `(def name value)`, `(def (name params...) body...)` | a global name or function, at the top level of a file |
+| `(test "name" body...)` | a test, at the top level |
+| `(fn (params...) body...)` | a function; `(fn (a . rest) ...)` takes the rest as a list, `(fn args ...)` all of them |
+| `(let ((pattern value) ...) body...)` | names, bound in order |
+| `(if c then else)`, `(cond (c body...) ... (else body...))` | |
+| `(and c...)`, `(or c...)`, `(do body...)` | |
+| `(match value (pattern body...) ...)` | the first arm whose pattern matches; no match is a fault |
+| `(assert c [message])` | a fault naming the condition if it's `#f` |
+| `(assert-eq actual expected)` | a fault showing both values if they differ |
+| `(assert-err expr [pattern])` | a fault unless `expr` gives an `(err e)`, whose `e` matches `pattern` |
+
+A body evaluates its forms in order and gives the last one's value. An
+`(err ...)` from any other form is a fault, so a failing push or run
+isn't ignored by accident.
+
+Patterns, in `match`, `let`, parameters and `assert-err`:
+
+| Pattern | Matches |
+| --- | --- |
+| `_` | anything |
+| `name` | anything, bound to `name` |
+| `42`, `"s"`, `0xab`, `#t`, `:key`, `()` | an equal value |
+| `(p q)`, `(p q . rest)` | a list of two, or of at least two with the others bound to `rest` |
+| `(ok p)`, `(err p)` | a result |
+| `,expr` | a value equal to `expr`'s, such as `(,CREATE_COIN ph amount)` |
+| `'datum` | the quoted data |
+
+### Functions
+
+| Area | Functions |
+| --- | --- |
+| Numbers | `+ - * / mod` (floored, as CLVM's), `< > <= >=`, `=` (any values), `not` |
+| Atoms | `concat`, `substr`, `strlen`, `sha256`, `int`, `hex` (print an atom as a number or as hex), `str` (text of values) |
+| Lists | `list cons first rest nil? pair? atom? length nth append reverse map filter reduce` |
+| Results | `ok err ok? err? unwrap` |
+| Output | `print` (shown under the test's logs), `fail` (a fault) |
+| Chialisp | `compile` (source), `compile-file` (path from the project root), `assemble` (CLVM text) |
+| CLVM | `run` (`(ok output)`, `(err (:raise value))` for `(x value)`, `(err (:clvm "message"))` for other failures, as the mempool runs puzzles), `cost`, `curry`, `tree-hash`, `serialize`, `deserialize` |
+| Conditions | each opcode by name: `CREATE_COIN`, `AGG_SIG_ME`, `ASSERT_MY_AMOUNT`, `SEND_MESSAGE`... |
+| Coins | a coin is `(parent-id puzzle-hash amount)`; `coin-id` |
+| Keys | `secret-key` (a test key from a seed), `public-key`, `sign`, `standard-puzzle` (the standard wallet puzzle of a public key), `standard-solution` (a solution that outputs the conditions given) |
+| Simulator | `sim/new`, `sim/mint`, `spend` (`(coin puzzle solution)`), `sim/push`, `sim/farm` (optionally after some seconds), `sim/coins` (unspent, by puzzle hash), `sim/spent?`, `sim/height`, `sim/time` |
+
+`(sim/push s spends [keys])` signs what the spends' `AGG_SIG_*`
+conditions require with the keys and their synthetic keys, then gives
+`(ok "SUCCESS")`, `(err (:pending "CODE"))` for a bundle waiting on a
+height lock, `(err (:mempool "CODE"))` for one rejected with chia's error
+code, or `(err (:sign "..."))` for a signature no key gives.
+
+## Packages
+
+| Package | What it does |
+| --- | --- |
+| `lang` | The reader, values, printer, evaluator and core functions |
+| `lib` | The Chia functions |
+| `runner` | Runs test files and reports them |
+| `project` | Creates projects and finds their root |
+| `cmd/crisp` | The command |
