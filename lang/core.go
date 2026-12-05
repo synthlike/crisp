@@ -1,9 +1,11 @@
 package lang
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"math/big"
+	"slices"
 	"strings"
 )
 
@@ -170,6 +172,19 @@ func installCore(in *Interp) {
 	compare(">", func(c int) bool { return c > 0 })
 	compare("<=", func(c int) bool { return c <= 0 })
 	compare(">=", func(c int) bool { return c >= 0 })
+	// >s compares bytes, as CLVM's does: an atom's bytes as an unsigned
+	// big-endian string, so a coin id beginning 0x80 is not negative
+	in.Builtin(">s a b", func(_ *Interp, args []Value) (Value, error) {
+		a, err := AtomArg(args, 0)
+		if err != nil {
+			return nil, err
+		}
+		b, err := AtomArg(args, 1)
+		if err != nil {
+			return nil, err
+		}
+		return Bool(bytes.Compare(a.Bytes, b.Bytes) > 0), nil
+	})
 	in.Builtin("= a b", func(_ *Interp, args []Value) (Value, error) {
 		return Bool(Equal(args[0], args[1])), nil
 	})
@@ -413,6 +428,47 @@ func installCore(in *Interp) {
 			out = append(out, Int64(i))
 		}
 		return List(out...), nil
+	})
+	// sort is stable, so items the function finds equal keep their order
+	in.Builtin("sort list less", func(in *Interp, args []Value) (Value, error) {
+		items, err := ListArg(args, 0)
+		if err != nil {
+			return nil, err
+		}
+		f, err := FuncArg(args, 1)
+		if err != nil {
+			return nil, err
+		}
+		sorted := slices.Clone(items)
+		var failed error
+		less := func(a, b Value) bool {
+			if failed != nil {
+				return false
+			}
+			r, err := in.Apply(f, []Value{a, b})
+			if err != nil {
+				failed = err
+				return false
+			}
+			l, ok := r.(Bool)
+			if !ok {
+				failed = fmt.Errorf("the function returned %s for %s and %s, not #t or #f", Format(r), Format(a), Format(b))
+			}
+			return bool(l)
+		}
+		slices.SortStableFunc(sorted, func(a, b Value) int {
+			switch {
+			case less(a, b):
+				return -1
+			case less(b, a):
+				return 1
+			}
+			return 0
+		})
+		if failed != nil {
+			return nil, failed
+		}
+		return List(sorted...), nil
 	})
 	in.Builtin("reduce function initial list", func(in *Interp, args []Value) (Value, error) {
 		f, err := FuncArg(args, 0)

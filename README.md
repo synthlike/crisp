@@ -254,8 +254,9 @@ atom functions have CLVM's operator names.
 | Area | Functions |
 | --- | --- |
 | Numbers | `+ - * / mod` (floored, as CLVM's), `< > <= >=`, `=` (any values), `not` |
+| Bytes | `>s` (compares atoms as bytes, as CLVM's does: `(>s 0x80 0x7f)` is `#t`, though `0x80` is the number -128) |
 | Atoms | `concat`, `substr`, `strlen`, `sha256`, `int`, `hex` (print an atom as a number or as hex), `str` (text of values) |
-| Lists | `list cons first rest nil? pair? atom? length nth append reverse map filter reduce`, `member?` (by `=`), `any` and `all` (with a function that gives `#t` or `#f`), `range` (`(range 3)` is `(0 1 2)`, `(range 2 5)` is `(2 3 4)`) |
+| Lists | `list cons first rest nil? pair? atom? length nth append reverse map filter reduce`, `member?` (by `=`), `any` and `all` (with a function that gives `#t` or `#f`), `range` (`(range 3)` is `(0 1 2)`, `(range 2 5)` is `(2 3 4)`), `sort` (`(sort list less)`, stable: `(sort ids (fn (a b) (>s b a)))` sorts by bytes) |
 | Results | `ok err ok? err? unwrap` |
 | Output | `print` (shown under the test's logs), `fail` (a fault) |
 | Chialisp | `compile` (source), `compile-file` (path from the project root), `assemble` (CLVM text) |
