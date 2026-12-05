@@ -60,6 +60,15 @@
     (assert-eq (sim/coins s anyone-ph) (list (list (coin-id coin) anyone-ph 900)))
     (assert-err (sim/push s spends) (:mempool "DOUBLE_SPEND"))))
 
+(test "a bundle that conflicts with one in the mempool is held back"
+  (let ((s (sim/new))
+        (coin (sim/mint s anyone-ph 1000)))
+    (assert-eq (sim/push s (list (spend coin anyone `((,CREATE_COIN ,anyone-ph 900))))) (ok "SUCCESS"))
+    (assert-err (sim/push s (list (spend coin anyone `((,CREATE_COIN ,anyone-ph 800)))))
+                (:pending "MEMPOOL_CONFLICT"))
+    (sim/farm s)
+    (assert-eq (sim/coins s anyone-ph) (list (list (coin-id coin) anyone-ph 900)))))
+
 (test "the mempool's checks"
   (let ((s (sim/new))
         (coin (sim/mint s anyone-ph 1000)))

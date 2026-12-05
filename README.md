@@ -174,9 +174,11 @@ Patterns, in `match`, `let`, parameters and `assert-err`:
 
 `(sim/push s spends [keys])` signs what the spends' `AGG_SIG_*`
 conditions require with the keys and their synthetic keys, then gives
-`(ok "SUCCESS")`, `(err (:pending "CODE"))` for a bundle waiting on a
-height lock, `(err (:mempool "CODE"))` for one rejected with chia's error
-code, or `(err (:sign "..."))` for a signature no key gives.
+`(ok "SUCCESS")`, `(err (:pending "CODE"))` for a bundle the mempool
+holds back, as one waiting on a height lock or spending a coin a bundle
+in the mempool spends (`MEMPOOL_CONFLICT`), `(err (:mempool "CODE"))` for
+one rejected with chia's error code, or `(err (:sign "..."))` for a
+signature no key gives.
 
 ## Packages
 

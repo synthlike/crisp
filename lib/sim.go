@@ -57,7 +57,8 @@ func errResult(kind string, msg string) lang.Value {
 
 // push signs spends with keys, and their synthetic keys, and offers the
 // bundle to the simulator: (ok "SUCCESS"), (err (:pending "CODE")) for a
-// bundle kept until it is valid, (err (:mempool "CODE")) for one
+// bundle the mempool holds back, waiting on a height lock or conflicting
+// with a bundle it has, (err (:mempool "CODE")) for one
 // rejected, and (err (:sign "...")) for a signature no key gives. The
 // cost of a bundle the mempool accepts is added to in's.
 func push(in *lang.Interp, s *sim.Sim, spends []chia.CoinSpend, keys []bls.SecretKey) lang.Value {
