@@ -1,0 +1,82 @@
+package main
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func crisp(args ...string) (int, string, string) {
+	var stdout, stderr bytes.Buffer
+	code := run(args, &stdout, &stderr)
+	return code, stdout.String(), stderr.String()
+}
+
+// TestNewThenTest makes a project and runs its tests, then breaks the
+// puzzle and checks that they fail.
+func TestNewThenTest(t *testing.T) {
+	t.Chdir(t.TempDir())
+	code, out, errOut := crisp("new", "-no-git", "counter")
+	if code != 0 || !strings.Contains(out, "Created a crisp project in counter:") {
+		t.Fatalf("new: %d %s %s", code, out, errOut)
+	}
+	t.Chdir("counter/test")
+	code, out, errOut = crisp("test")
+	if code != 0 || !strings.Contains(out, "3 tests passed, 0 failed") {
+		t.Fatalf("test: %d\n%s%s", code, out, errOut)
+	}
+	code, out, _ = crisp("test", "-match", "lies")
+	if code != 0 || !strings.Contains(out, "Ran 1 test for test/counter.crisp") {
+		t.Errorf("test -match: %d\n%s", code, out)
+	}
+
+	// a counter that forgets to check its amount
+	puzzle := filepath.Join("..", "puzzles", "counter.clsp")
+	src, err := os.ReadFile(puzzle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	broken := strings.Replace(string(src), "(list ASSERT_MY_AMOUNT my_amount)\n", "", 1)
+	if broken == string(src) {
+		t.Fatal("the template changed: update this test")
+	}
+	if err := os.WriteFile(puzzle, []byte(broken), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, out, _ = crisp("test")
+	if code != 1 || !strings.Contains(out, "[FAIL] a spend that lies about the amount is rejected") ||
+		!strings.Contains(out, "expected an (err ...), got (ok \"SUCCESS\")") {
+		t.Errorf("test of a broken puzzle: %d\n%s", code, out)
+	}
+}
+
+func TestOutsideAProject(t *testing.T) {
+	t.Chdir(t.TempDir())
+	code, _, errOut := crisp("test")
+	if code != 1 || !strings.Contains(errOut, "is not in a crisp project") {
+		t.Errorf("%d %s", code, errOut)
+	}
+}
+
+func TestEval(t *testing.T) {
+	t.Chdir(t.TempDir())
+	code, out, errOut := crisp("eval", `(tree-hash (curry (compile "(mod (A B) (+ A B))") 1))`)
+	if code != 0 || !strings.HasPrefix(out, "0x") {
+		t.Errorf("%d %q %s", code, out, errOut)
+	}
+	code, _, errOut = crisp("eval", "(+ 1")
+	if code != 1 || !strings.Contains(errOut, "eval:1:1: this list is not closed") {
+		t.Errorf("%d %s", code, errOut)
+	}
+}
+
+func TestUsage(t *testing.T) {
+	if code, _, errOut := crisp(); code != 2 || !strings.Contains(errOut, "usage:") {
+		t.Errorf("%d %s", code, errOut)
+	}
+	if code, _, errOut := crisp("build"); code != 2 || !strings.Contains(errOut, `unknown command "build"`) {
+		t.Errorf("%d %s", code, errOut)
+	}
+}

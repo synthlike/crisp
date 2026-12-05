@@ -1,0 +1,135 @@
+// Command crisp is a toolkit for developing Chia puzzles: crisp new
+// starts a project, and crisp test runs its tests.
+package main
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"regexp"
+
+	"github.com/synthlike/crisp/lang"
+	"github.com/synthlike/crisp/lib"
+	"github.com/synthlike/crisp/project"
+	"github.com/synthlike/crisp/runner"
+)
+
+const usage = `crisp develops Chia puzzles.
+
+usage:
+  crisp new [-no-git] <dir>              start a project in dir
+  crisp test [-match re] [-v] [path...]  run the project's tests, or those in path
+  crisp eval <code>                      evaluate crisp code and print its value
+`
+
+func main() {
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+}
+
+// run is crisp with its arguments, returning the exit code.
+func run(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		fmt.Fprint(stderr, usage)
+		return 2
+	}
+	switch args[0] {
+	case "new":
+		return newCmd(args[1:], stdout, stderr)
+	case "test":
+		return testCmd(args[1:], stdout, stderr)
+	case "eval":
+		return evalCmd(args[1:], stdout, stderr)
+	case "help", "-h", "-help", "--help":
+		fmt.Fprint(stdout, usage)
+		return 0
+	}
+	fmt.Fprintf(stderr, "crisp: unknown command %q\n\n%s", args[0], usage)
+	return 2
+}
+
+func flags(name string, stderr io.Writer) *flag.FlagSet {
+	fs := flag.NewFlagSet("crisp "+name, flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	return fs
+}
+
+func newCmd(args []string, stdout, stderr io.Writer) int {
+	fs := flags("new", stderr)
+	noGit := fs.Bool("no-git", false, "don't run git init")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if fs.NArg() != 1 {
+		fmt.Fprint(stderr, "usage: crisp new [-no-git] <dir>\n")
+		return 2
+	}
+	dir := fs.Arg(0)
+	files, err := project.New(dir, project.Options{Git: !*noGit})
+	if err != nil {
+		fmt.Fprintf(stderr, "crisp: %v\n", err)
+		return 1
+	}
+	fmt.Fprintf(stdout, "Created a crisp project in %s:\n", dir)
+	for _, f := range files {
+		fmt.Fprintf(stdout, "  %s\n", f)
+	}
+	fmt.Fprintf(stdout, "\nRun its tests:\n  cd %s && crisp test\n", dir)
+	return 0
+}
+
+func testCmd(args []string, stdout, stderr io.Writer) int {
+	fs := flags("test", stderr)
+	match := fs.String("match", "", "run only the tests whose names match this regular expression")
+	verbose := fs.Bool("v", false, "show what passing tests print, as well as failing ones")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	root, err := project.FindRoot(".")
+	if err != nil {
+		fmt.Fprintf(stderr, "crisp: %v\n", err)
+		return 1
+	}
+	opts := runner.Options{Root: root, Paths: fs.Args(), Verbose: *verbose, Out: stdout}
+	if *match != "" {
+		if opts.Match, err = regexp.Compile(*match); err != nil {
+			fmt.Fprintf(stderr, "crisp: -match: %v\n", err)
+			return 2
+		}
+	}
+	sum, err := runner.Run(opts)
+	if errors.Is(err, runner.ErrNoTests) {
+		fmt.Fprintln(stderr, "crisp: no tests found")
+		return 1
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "crisp: %v\n", err)
+		return 1
+	}
+	if sum.Failed > 0 {
+		return 1
+	}
+	return 0
+}
+
+func evalCmd(args []string, stdout, stderr io.Writer) int {
+	if len(args) != 1 {
+		fmt.Fprint(stderr, "usage: crisp eval <code>\n")
+		return 2
+	}
+	in := lang.New()
+	in.Out = stdout
+	in.Dir = "."
+	if root, err := project.FindRoot("."); err == nil {
+		in.Dir = root
+	}
+	lib.Install(in)
+	v, err := in.Load("eval", args[0])
+	if err != nil {
+		fmt.Fprintf(stderr, "crisp: %v\n", err)
+		return 1
+	}
+	fmt.Fprintln(stdout, lang.Format(v))
+	return 0
+}
