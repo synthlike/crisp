@@ -112,3 +112,15 @@ func TestCost(t *testing.T) {
 		t.Errorf("run added no cost: %d", in.Cost)
 	}
 }
+
+// TestRaiseCost checks that a run that raises still counts the cost it
+// spent before raising.
+func TestRaiseCost(t *testing.T) {
+	in := newInterp(t)
+	if _, err := in.Load("t.crisp", `(run '(x (+ (q . 2) (q . 3))) ())`); err != nil {
+		t.Fatal(err)
+	}
+	if in.Cost == 0 {
+		t.Error("a raising run counted no cost")
+	}
+}

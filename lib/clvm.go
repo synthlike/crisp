@@ -158,7 +158,7 @@ func Curry(prog lang.Value, args ...lang.Value) lang.Value {
 }
 
 // Run runs prog on env as the mempool does, returning its output and
-// cost.
+// cost. If prog fails, the cost is what it spent before failing.
 func Run(prog, env lang.Value) (lang.Value, uint64, error) {
 	a := clvm.NewAllocator()
 	p, err := ToNode(a, prog)
@@ -173,9 +173,9 @@ func Run(prog, env lang.Value) (lang.Value, uint64, error) {
 	if err != nil {
 		var ee *clvm.EvalErr
 		if errors.As(err, &ee) && ee.Kind == clvm.KindRaise {
-			return nil, 0, &RaiseError{Value: FromNode(a, ee.Node)}
+			return nil, uint64(r.Cost), &RaiseError{Value: FromNode(a, ee.Node)}
 		}
-		return nil, 0, err
+		return nil, uint64(r.Cost), err
 	}
 	return FromNode(a, r.Node), uint64(r.Cost), nil
 }
@@ -308,9 +308,7 @@ func installCLVM(in *lang.Interp) {
 	})
 	in.Builtin("run", 2, 2, func(in *lang.Interp, args []lang.Value) (lang.Value, error) {
 		out, cost, err := Run(args[0], args[1])
-		if err == nil {
-			in.AddCost(cost)
-		}
+		in.AddCost(cost)
 		return runResult(out, err), nil
 	})
 	in.Builtin("cost", 2, 2, func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
