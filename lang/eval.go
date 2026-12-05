@@ -1,9 +1,12 @@
 package lang
 
 import (
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
+	"path/filepath"
 	"strings"
 )
 
@@ -68,6 +71,9 @@ type Interp struct {
 	// project root.
 	Dir string
 
+	loaded  map[string]bool // files by path: false while they load
+	loading []string        // the files loading, each using the next
+
 	depth int
 	pos   Pos // of the call being evaluated
 }
@@ -108,10 +114,25 @@ func (in *Interp) errorf(p Pos, format string, args ...any) error {
 // level only, and other expressions. It returns the last expression's
 // value.
 func (in *Interp) Load(file, src string) (Value, error) {
+	return in.load(file, src)
+}
+
+// load loads a file, as Load or use does.
+func (in *Interp) load(file, src string) (Value, error) {
 	forms, err := Read(file, src)
 	if err != nil {
 		return nil, err
 	}
+	key := in.path(file)
+	if in.loaded == nil {
+		in.loaded = map[string]bool{}
+	}
+	in.loaded[key] = false
+	in.loading = append(in.loading, file)
+	defer func() {
+		in.loaded[key] = true
+		in.loading = in.loading[:len(in.loading)-1]
+	}()
 	var last Value = Nil
 	for _, f := range forms {
 		switch f.Head() {
@@ -121,7 +142,15 @@ func (in *Interp) Load(file, src string) (Value, error) {
 			}
 			last = Nil
 		case "test":
+			if n := len(in.loading); n > 1 {
+				return nil, in.errorf(f.Pos, "%s uses %s, so it can't hold tests: they would run in every file that uses it", in.loading[n-2], file)
+			}
 			if err := in.declareTest(f); err != nil {
+				return nil, err
+			}
+			last = Nil
+		case "use":
+			if err := in.use(f); err != nil {
 				return nil, err
 			}
 			last = Nil
@@ -137,6 +166,43 @@ func (in *Interp) Load(file, src string) (Value, error) {
 		}
 	}
 	return last, nil
+}
+
+// path is where file is: relative to Dir unless absolute.
+func (in *Interp) path(file string) string {
+	if !filepath.IsAbs(file) {
+		file = filepath.Join(in.Dir, file)
+	}
+	return filepath.Clean(file)
+}
+
+// use loads the file (use "path") names, relative to Dir, unless it has
+// been loaded.
+func (in *Interp) use(f *Node) error {
+	if len(f.Items) != 2 || f.Items[1].Kind != NodeLiteral {
+		return in.errorf(f.Pos, `use takes the path of a file, from the project root: (use "test/helpers.crisp")`)
+	}
+	a, ok := f.Items[1].Lit.(Atom)
+	if !ok || a.Hint != HintString {
+		return in.errorf(f.Items[1].Pos, "use takes the path of a file as a string")
+	}
+	name := filepath.ToSlash(filepath.Clean(string(a.Bytes)))
+	key := in.path(name)
+	if done, ok := in.loaded[key]; ok {
+		if done {
+			return nil
+		}
+		return in.errorf(f.Pos, "use cycle: %s -> %s", strings.Join(in.loading, " -> "), name)
+	}
+	src, err := os.ReadFile(key)
+	if errors.Is(err, fs.ErrNotExist) {
+		return in.errorf(f.Items[1].Pos, "there is no file %s in the project", name)
+	}
+	if err != nil {
+		return in.errorf(f.Items[1].Pos, "use: %v", err)
+	}
+	_, err = in.load(name, string(src))
+	return err
 }
 
 // RunTest evaluates a test's body. The test passes if it returns without
@@ -366,6 +432,9 @@ func init() {
 		},
 		"test": func(in *Interp, n *Node, _ *Env) (Value, error) {
 			return nil, in.errorf(n.Pos, "test belongs at the top level of a file")
+		},
+		"use": func(in *Interp, n *Node, _ *Env) (Value, error) {
+			return nil, in.errorf(n.Pos, "use belongs at the top level of a file")
 		},
 	}
 }

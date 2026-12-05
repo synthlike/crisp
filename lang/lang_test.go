@@ -2,6 +2,8 @@ package lang
 
 import (
 	"bytes"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -240,5 +242,70 @@ func TestRead(t *testing.T) {
 	}
 	if forms[1].Head() != "quote" || forms[1].Src != "'x" {
 		t.Errorf("quote read as %q %q", forms[1].Head(), forms[1].Src)
+	}
+}
+
+func TestUse(t *testing.T) {
+	dir := t.TempDir()
+	files := map[string]string{
+		// two files use one helper file, which loads once
+		"test/helpers/math.crisp": "(def (double n) (* 2 n))",
+		"test/helpers/a.crisp":    `(use "test/helpers/math.crisp") (def (quad n) (double (double n)))`,
+		"test/helpers/b.crisp":    `(use "test/helpers/./math.crisp") (def eight (double 4))`,
+		"cycle/a.crisp":           `(use "cycle/b.crisp")`,
+		"cycle/b.crisp":           `(use "cycle/a.crisp")`,
+		"tests.crisp":             `(def x 1) (test "used" #t)`,
+		"broken.crisp":            "(def y 1)\n(def z (+ y unbound))",
+	}
+	for name, src := range files {
+		p := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	load := func(src string) (*Interp, error) {
+		in := New()
+		in.Dir = dir
+		_, err := in.Load("test/main.crisp", src)
+		return in, err
+	}
+
+	in, err := load(`(use "test/helpers/a.crisp") (use "test/helpers/b.crisp") (test "t" (assert-eq (quad eight) 32))`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(in.Tests) != 1 {
+		t.Fatalf("%d tests", len(in.Tests))
+	}
+	if _, err := in.RunTest(in.Tests[0]); err != nil {
+		t.Error(err)
+	}
+
+	for _, c := range []struct{ src, want string }{
+		{`(use "cycle/a.crisp")`, `cycle/b.crisp:1:1: use cycle: test/main.crisp -> cycle/a.crisp -> cycle/b.crisp -> cycle/a.crisp`},
+		{`(use "test/main.crisp")`, `test/main.crisp:1:1: use cycle: test/main.crisp -> test/main.crisp`},
+		{`(use "tests.crisp")`, `tests.crisp:1:11: test/main.crisp uses tests.crisp, so it can't hold tests`},
+		{`(use "missing.crisp")`, `test/main.crisp:1:6: there is no file missing.crisp in the project`},
+		{`(use "broken.crisp")`, `broken.crisp:2:13: unbound is not defined`},
+		{`(use "test/helpers/math.crisp") (def (double x) x)`, `test/main.crisp:1:38: double is already defined`},
+		{`(use test/helpers/math.crisp)`, `use takes the path of a file, from the project root`},
+		{`(use "a" "b")`, `use takes the path of a file, from the project root`},
+		{`(use 42)`, `use takes the path of a file as a string`},
+		{`(test "t" (use "test/helpers/math.crisp"))`, ""},
+	} {
+		in, err := load(c.src)
+		if c.want == "" {
+			// use inside a test is a fault when the test runs
+			if err == nil {
+				_, err = in.RunTest(in.Tests[0])
+			}
+			c.want = "use belongs at the top level of a file"
+		}
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: error %v, want %q", c.src, err, c.want)
+		}
 	}
 }

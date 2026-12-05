@@ -105,3 +105,23 @@ func TestFiles(t *testing.T) {
 		t.Error("no error for a missing path")
 	}
 }
+
+// TestUse runs test files that share a helper file in test/, which isn't
+// a suite of its own.
+func TestUse(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, map[string]string{
+		"puzzles/add.clsp":       "(mod (A B) (+ A B))",
+		"test/helpers/add.crisp": `(def add (compile-file "puzzles/add.clsp")) (def (sum a b) (unwrap (run add (list a b))))`,
+		"test/one.crisp":         `(use "test/helpers/add.crisp") (test "one" (assert-eq (sum 1 2) 3))`,
+		"test/two.crisp":         `(use "test/helpers/add.crisp") (test "two" (assert-eq (sum 2 2) 4))`,
+	})
+	var out bytes.Buffer
+	sum, err := Run(Options{Root: root, Out: &out})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum != (Summary{Files: 2, Passed: 2}) || strings.Contains(out.String(), "helpers") {
+		t.Errorf("summary %+v, output:\n%s", sum, out.String())
+	}
+}
