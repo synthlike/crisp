@@ -1,6 +1,7 @@
 // Command crisp is a toolkit for developing Chia puzzles: crisp new
-// starts a project, crisp build compiles its puzzles, and crisp test runs
-// its tests.
+// starts a project, crisp build compiles its puzzles, crisp test runs its
+// tests, and crisp mutate checks that the tests notice changes to the
+// puzzles.
 package main
 
 import (
@@ -14,6 +15,7 @@ import (
 	"github.com/synthlike/crisp/build"
 	"github.com/synthlike/crisp/lang"
 	"github.com/synthlike/crisp/lib"
+	"github.com/synthlike/crisp/mutate"
 	"github.com/synthlike/crisp/project"
 	"github.com/synthlike/crisp/runner"
 )
@@ -24,6 +26,9 @@ usage:
   crisp new [-no-git] <dir>              start a project in dir
   crisp build [path...]                  compile the project's puzzles, or those in path, to out/
   crisp test [-match re] [-v] [path...]  run the project's tests, or those in path
+  crisp mutate [-test path] [-match re] [-j n] [-v] [puzzle...]
+                                         change the puzzles, or those given, in small ways,
+                                         and report the changes no test notices
   crisp eval <code>                      evaluate crisp code and print its value
 `
 
@@ -44,6 +49,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return buildCmd(args[1:], stdout, stderr)
 	case "test":
 		return testCmd(args[1:], stdout, stderr)
+	case "mutate":
+		return mutateCmd(args[1:], stdout, stderr)
 	case "eval":
 		return evalCmd(args[1:], stdout, stderr)
 	case "help", "-h", "-help", "--help":
@@ -138,6 +145,49 @@ func testCmd(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	if sum.Failed > 0 {
+		return 1
+	}
+	return 0
+}
+
+func mutateCmd(args []string, stdout, stderr io.Writer) int {
+	fs := flags("mutate", stderr)
+	var tests []string
+	fs.Func("test", "a test file or directory to run (repeatable; default: the project's tests)", func(p string) error {
+		tests = append(tests, p)
+		return nil
+	})
+	match := fs.String("match", "", "run only the tests whose names match this regular expression")
+	workers := fs.Int("j", 0, "how many mutants to test at once (default: one per CPU)")
+	verbose := fs.Bool("v", false, "list the tests that catch each mutant, and the mutants skipped")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	root, err := project.FindRoot(".")
+	if err != nil {
+		fmt.Fprintf(stderr, "crisp: %v\n", err)
+		return 1
+	}
+	opts := mutate.Options{Root: root, Puzzles: fs.Args(), Tests: tests, Workers: *workers, Verbose: *verbose, Out: stdout}
+	if *match != "" {
+		if opts.Match, err = regexp.Compile(*match); err != nil {
+			fmt.Fprintf(stderr, "crisp: -match: %v\n", err)
+			return 2
+		}
+	}
+	sum, err := mutate.Run(opts)
+	switch {
+	case errors.Is(err, runner.ErrNoTests):
+		fmt.Fprintln(stderr, "crisp: no tests found")
+		return 1
+	case errors.Is(err, build.ErrNoPuzzles):
+		fmt.Fprintln(stderr, "crisp: no puzzles found")
+		return 1
+	case err != nil:
+		fmt.Fprintf(stderr, "crisp: %v\n", err)
+		return 1
+	}
+	if sum.Survived > 0 {
 		return 1
 	}
 	return 0

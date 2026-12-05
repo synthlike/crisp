@@ -87,3 +87,31 @@ func TestUsage(t *testing.T) {
 		t.Errorf("%d %s", code, errOut)
 	}
 }
+
+// TestMutate mutates the new project's puzzle: its tests catch every
+// mutant, and a weaker test doesn't.
+func TestMutate(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if code, _, errOut := crisp("new", "-no-git", "counter"); code != 0 {
+		t.Fatal(errOut)
+	}
+	t.Chdir("counter")
+	code, out, errOut := crisp("mutate", "-v")
+	if code != 0 || !strings.Contains(out, "2 mutants tested, 2 killed, 0 survived") || !strings.Contains(out, "    caught by test/counter.crisp: ") {
+		t.Fatalf("mutate: %d\n%s%s", code, out, errOut)
+	}
+	weak := `(def counter (compile-file "puzzles/counter.clsp"))
+(test "runs" (ok? (run (curry counter (tree-hash counter) 0) '(1))))
+`
+	if err := os.WriteFile(filepath.Join("test", "counter.crisp"), []byte(weak), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, out, _ = crisp("mutate", "-j", "1")
+	if code != 1 || !strings.Contains(out, "[SURVIVED]   puzzles/counter.clsp:13:5  condition  (list ASSERT_MY_AMOUNT my_amount) → (list 1)") {
+		t.Errorf("mutate with a weak test: %d\n%s", code, out)
+	}
+	code, _, errOut = crisp("mutate", "-match", "nothing")
+	if code != 1 || errOut != "crisp: no tests found\n" {
+		t.Errorf("mutate -match nothing: %d %q", code, errOut)
+	}
+}

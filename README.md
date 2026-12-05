@@ -1,8 +1,9 @@
 # crisp
 
 A toolkit for developing Chia puzzles, in the spirit of Foundry's forge:
-`crisp new` starts a project, `crisp build` compiles its puzzles, and
-`crisp test` runs its tests. Tests are
+`crisp new` starts a project, `crisp build` compiles its puzzles,
+`crisp test` runs its tests, and `crisp mutate` checks that the tests
+would notice a broken puzzle. Tests are
 written in crisp, a small lisp whose data is CLVM's, so puzzle outputs,
 solutions and curried arguments are ordinary values. Tests compile
 Chialisp with go-clsp, run it on go-clvm, and spend coins in go-chia's
@@ -36,6 +37,7 @@ A test's cost is the CLVM cost of the puzzles it runs, plus the full cost
 | `crisp new [-no-git] <dir>` | Start a project: `crisp.toml`, a counter puzzle in `puzzles/`, its tests in `test/`, and chia_puzzles' include files in `include/` |
 | `crisp build [path...]` | Compile the puzzles in `puzzles/`, or the `.clsp` files and directories given, to `out/`. It exits 1 if a puzzle fails to compile |
 | `crisp test [-match re] [-v] [path...]` | Run the tests in `test/`, or in the files and directories given. `-match` selects tests by name; `-v` shows what passing tests print, as failing tests always do. It exits 1 if a test fails |
+| `crisp mutate [-test path] [-match re] [-j n] [-v] [puzzle...]` | Change the puzzles in `puzzles/`, or those given, in small ways, run the tests against each change, and report the changes no test notices ([Mutation testing](#mutation-testing)). It exits 1 if one survives |
 | `crisp eval <code>` | Evaluate crisp and print the value |
 
 `crisp.toml` marks the project root, and `crisp build` and `crisp test`
@@ -98,6 +100,73 @@ from its path in the project:
 A file is loaded once however many files use it, and a file that's used
 can't hold tests. Helpers can live in `test/`: `crisp test` loads every
 file there, but reports only those with tests.
+
+## Mutation testing
+
+Passing tests prove little if they would also pass against a broken
+puzzle. `crisp mutate` breaks the puzzles on purpose, one small change
+(a **mutant**) at a time, runs the tests against each, and reports the
+mutants no test fails. Each survivor is a guard whose removal nobody
+would notice:
+
+| Kind | The change |
+| --- | --- |
+| `condition` | a condition `(list OP ...)` becomes `(list 1)`, a `REMARK` |
+| `guard` | a comparison `(> a b)`, `(>s a b)` or `(= a b)` becomes `1`, so it always passes |
+| `boundary` | `(> a b)` becomes `(> (+ a 1) b)`, which is `a >= b` |
+| `raise` | `(x ...)` becomes `()`, so what was refused passes |
+| `constant` | `(defconstant NAME n)` has `n+1` |
+
+A puzzle that pays an amount less a fee of 10, refusing amounts not
+above the fee, tested only on the happy path:
+
+```
+$ crisp mutate
+Mutating 1 puzzle: 5 mutants, each tested against 1 test
+
+[KILLED]     puzzles/fee.clsp:3:20  constant  10 → 11  (1 test)
+[SURVIVED]   puzzles/fee.clsp:4:7  guard  (> amount FEE) → 1
+[SURVIVED]   puzzles/fee.clsp:4:7  boundary  (> amount FEE) → (> (+ amount 1) FEE)
+[KILLED]     puzzles/fee.clsp:5:13  condition  (list CREATE_COIN 0xcafe (- amount FEE)) → (list 1)  (1 test)
+[SURVIVED]   puzzles/fee.clsp:6:7  raise  (x) → ()
+
+Mutated 1 puzzle in 21ms: 5 mutants tested, 2 killed, 3 survived
+```
+
+No test tries an amount the puzzle should refuse. Two tests fix that:
+one that 10 is refused, and one that 11 is taken. The second is what
+catches the boundary: a refusal test needs an acceptance just inside
+the line, or it can't tell `>` from `>=`. Then every mutant is killed,
+and `-v` lists the tests that caught each:
+
+```
+[KILLED]     puzzles/fee.clsp:4:7  boundary  (> amount FEE) → (> (+ amount 1) FEE)  (1 test)
+    caught by test/fee.crisp: refuses an amount that only pays the fee
+```
+
+The tests must pass before anything is mutated. Mutants are tested in
+parallel (`-j` sets how many at once) and reported in source order.
+A mutant that doesn't compile, or compiles to the same program (an
+unused constant, say), isn't tested; `-v` lists those too.
+
+Some mutants can't be caught, because they behave just as the puzzle
+does: an **equivalent mutant**. If `(> amount 0)` is followed by a
+check that refuses a payout of 0, and an amount of 0 always pays 0,
+then `>=` and `>` refuse the same spends. A comment marks it, so
+`crisp mutate` can gate CI:
+
+```lisp
+(assert (> amount 0) (> payout 0) ; mutate: skip boundary
+  ...)
+```
+
+`; mutate: skip` skips every mutant that starts on its line, and
+`; mutate: skip boundary guard` only those kinds.
+
+Every mutant runs the whole suite, so mutating a large project takes a
+while. Name the puzzles you're working on (`crisp mutate
+puzzles/fee.clsp`), and leave out vendored ones such as chia's
+singleton, whose tests aren't yours.
 
 ## The language
 
@@ -196,5 +265,6 @@ another bundle, to show it replays or doesn't.
 | `lib` | The Chia functions |
 | `build` | Compiles a project's puzzles to `out/` |
 | `runner` | Runs test files and reports them |
+| `mutate` | Mutation testing: mutates puzzles and runs the tests against each |
 | `project` | Creates projects and finds their root |
 | `cmd/crisp` | The command |
