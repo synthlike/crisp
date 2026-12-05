@@ -25,7 +25,7 @@ const usage = `crisp develops Chia puzzles.
 
 usage:
   crisp new [-no-git] <dir>              start a project in dir
-  crisp add -from <folder> [-dir d] <puzzle...>
+  crisp add -from <folder|url[@commit]> [-dir d] <puzzle...>
                                          copy puzzles from another project, such as
                                          chia_puzzles, with the include files they need
   crisp build [path...]                  compile the project's puzzles, or those in path, to out/
@@ -99,13 +99,13 @@ func newCmd(args []string, stdout, stderr io.Writer) int {
 
 func addCmd(args []string, stdout, stderr io.Writer) int {
 	fs := flags("add", stderr)
-	from := fs.String("from", "", "the folder to copy from")
+	from := fs.String("from", "", "the folder or git URL to copy from; a URL may end in @commit, a tag or a branch")
 	dir := fs.String("dir", vendoring.DefaultDir, "where the puzzles go in the project")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
 	if *from == "" || fs.NArg() == 0 {
-		fmt.Fprint(stderr, "usage: crisp add -from <folder> [-dir d] <puzzle...>\n")
+		fmt.Fprint(stderr, "usage: crisp add -from <folder|url[@commit]> [-dir d] <puzzle...>\n")
 		return 2
 	}
 	root, err := project.FindRoot(".")

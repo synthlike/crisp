@@ -287,3 +287,75 @@ func TestAddFromRepository(t *testing.T) {
 		}
 	}
 }
+
+func TestAddFromURL(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("no git")
+	}
+	src, cache := source(t), t.TempDir()
+	gitRun(t, src, "init", "--quiet", "--initial-branch=main")
+	gitRun(t, src, "add", ".")
+	gitRun(t, src, "commit", "--quiet", "-m", "one")
+	first, _ := git(src, "rev-parse", "HEAD")
+	gitRun(t, src, "tag", "v1")
+	url := "file://" + src
+
+	add := func(from string, puzzles ...string) []Added {
+		t.Helper()
+		added, err := Add(Options{Root: newProject(t), From: from, Puzzles: puzzles, Cache: cache})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return added
+	}
+	added := add(url, "other")
+	if added[0].Source != url || added[0].Commit != first || added[0].Modified {
+		t.Fatalf("added %+v", added[0])
+	}
+
+	// a new commit upstream: no @commit follows it, @v1 and the first
+	// commit don't
+	write(t, src, map[string]string{"puzzles/new.clsp": other})
+	gitRun(t, src, "add", ".")
+	gitRun(t, src, "commit", "--quiet", "-m", "two")
+	second, _ := git(src, "rev-parse", "HEAD")
+	if a := add(url, "new"); a[0].Commit != second {
+		t.Errorf("no @commit: %s, want %s", a[0].Commit, second)
+	}
+	for _, rev := range []string{"v1", first, first[:10]} {
+		if a := add(url+"@"+rev, "other"); a[0].Commit != first {
+			t.Errorf("@%s: %s, want %s", rev, a[0].Commit, first)
+		}
+	}
+	if a := add(url+"@main", "other"); a[0].Commit != second {
+		t.Errorf("@main: %s, want %s", a[0].Commit, second)
+	}
+	// new.clsp isn't at the first commit
+	if _, err := Add(Options{Root: newProject(t), From: url + "@v1", Puzzles: []string{"new"}, Cache: cache}); err == nil || !strings.Contains(err.Error(), "no puzzle new.clsp") {
+		t.Errorf("new.clsp at v1: %v", err)
+	}
+	if _, err := Add(Options{Root: newProject(t), From: url + "@nope", Puzzles: []string{"other"}, Cache: cache}); err == nil || !strings.Contains(err.Error(), "has no commit, tag or branch nope") {
+		t.Errorf("@nope: %v", err)
+	}
+	if entries, _ := os.ReadDir(cache); len(entries) != 1 {
+		t.Errorf("cache has %d entries, want one clone", len(entries))
+	}
+}
+
+func TestSplitRev(t *testing.T) {
+	for in, want := range map[string][2]string{
+		"https://github.com/Chia-Network/chia_puzzles":         {"https://github.com/Chia-Network/chia_puzzles", ""},
+		"https://github.com/Chia-Network/chia_puzzles@1afa173": {"https://github.com/Chia-Network/chia_puzzles", "1afa173"},
+		"https://user@host/repo":                               {"https://user@host/repo", ""},
+		"git@github.com:org/repo":                              {"git@github.com:org/repo", ""},
+		"git@github.com:org/repo@v1":                           {"git@github.com:org/repo", "v1"},
+		"git@host:repo":                                        {"git@host:repo", ""},
+	} {
+		if url, rev := splitRev(in); url != want[0] || rev != want[1] {
+			t.Errorf("splitRev(%q) = %q, %q", in, url, rev)
+		}
+	}
+	if a, b := cacheName("https://github.com/a/b"), cacheName("https://github.com/a_b"); a == b || !strings.HasPrefix(a, "github.com_a_b-") {
+		t.Errorf("cache names %q, %q", a, b)
+	}
+}

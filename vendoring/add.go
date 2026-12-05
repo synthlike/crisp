@@ -22,7 +22,7 @@ import (
 type Options struct {
 	// Root is the project root.
 	Root string
-	// From is a folder.
+	// From is a folder, or a git URL optionally followed by @commit.
 	From string
 	// Puzzles name the puzzles to add: a file name, with or without
 	// .clsp, found anywhere in the source, or a path in the source.

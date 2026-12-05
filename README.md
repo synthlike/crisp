@@ -35,7 +35,7 @@ A test's cost is the CLVM cost of the puzzles it runs, plus the full cost
 | Command | What it does |
 | --- | --- |
 | `crisp new [-no-git] <dir>` | Start a project: `crisp.toml`, a counter puzzle in `puzzles/`, its tests in `test/`, and chia_puzzles' include files in `include/`; `git init` unless `-no-git` or the directory is already in a repository |
-| `crisp add -from <folder> [-dir d] <puzzle...>` | Copy puzzles from another project, such as chia_puzzles, with the include files they need, check each compiles to the program the source keeps, and record them in `crisp.toml` ([Chia's puzzles](#chias-puzzles)) |
+| `crisp add -from <folder\|url[@commit]> [-dir d] <puzzle...>` | Copy puzzles from another project, such as chia_puzzles, with the include files they need, check each compiles to the program the source keeps, and record them in `crisp.toml` ([Chia's puzzles](#chias-puzzles)) |
 | `crisp build [path...]` | Compile the puzzles in `puzzles/`, or the `.clsp` files and directories given, to `out/`. It exits 1 if a puzzle fails to compile |
 | `crisp test [-match re] [-v] [path...]` | Run the tests in `test/`, or in the files and directories given. `-match` selects tests by name; `-v` shows what passing tests print, as failing tests always do. It exits 1 if a test fails |
 | `crisp mutate [-test path] [-match re] [-j n] [-v] [puzzle...]` | Change the puzzles in `puzzles/`, or those given, in small ways, run the tests against each change, and report the changes no test notices ([Mutation testing](#mutation-testing)). It exits 1 if one survives |
@@ -65,12 +65,19 @@ puzzle removes the outputs of puzzles that are gone. Projects ignore
 
 A project that uses chia's puzzles, such as the singleton top layer or
 CATs, needs them compiled exactly as chia deploys them, or every puzzle
-hash is wrong. `crisp add` copies them from a chia_puzzles checkout, or
-any project laid out like it:
+hash is wrong. `crisp add` copies them from chia_puzzles, or any
+project laid out like it, given as a folder or a git URL:
 
 ```sh
 crisp add -from ~/src/chia_puzzles settlement_payments cat_v2
+crisp add -from https://github.com/Chia-Network/chia_puzzles@1afa173 settlement_payments cat_v2
 ```
+
+A URL is cloned once into crisp's cache (`crisp/sources` in the user's
+cache directory) and fetched again only when needed: a commit already
+in the clone needs no network. `@` names a commit, tag or branch; with
+none, crisp takes the default branch's head and records which commit
+that was.
 
 ```
 Adding from /Users/you/src/chia_puzzles at 1afa173e38de
