@@ -82,6 +82,23 @@ A test passes if its body finishes without a fault, and its value is
 neither `#f` nor an `(err ...)`. Each file runs in its own interpreter,
 and its tests run in order.
 
+Test files share helpers with `use`, which loads a file's definitions
+from its path in the project:
+
+```lisp
+; test/helpers/counter.crisp
+(def counter-mod (compile-file "puzzles/counter.clsp"))
+(def (counter count) (curry counter-mod (tree-hash counter-mod) count))
+
+; test/counter.crisp
+(use "test/helpers/counter.crisp")
+(test "..." ...)
+```
+
+A file is loaded once however many files use it, and a file that's used
+can't hold tests. Helpers can live in `test/`: `crisp test` loads every
+file there, but reports only those with tests.
+
 ## The language
 
 crisp has immutable
@@ -113,6 +130,7 @@ data around values: `` `((,CREATE_COIN ,ph ,amount) ,@more) ``.
 | --- | --- |
 | `(def name value)`, `(def (name params...) body...)` | a global name or function, at the top level of a file |
 | `(test "name" body...)` | a test, at the top level |
+| `(use "path")` | the definitions of the file at path, from the project root, at the top level |
 | `(fn (params...) body...)` | a function; `(fn (a . rest) ...)` takes the rest as a list, `(fn args ...)` all of them |
 | `(let ((pattern value) ...) body...)` | names, bound in order |
 | `(if c then else)`, `(cond (c body...) ... (else body...))` | |
