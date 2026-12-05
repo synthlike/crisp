@@ -1,0 +1,14 @@
+; A counter: a coin whose puzzle holds a count. Spending it recreates the
+; coin, with the same amount, under the puzzle with the count plus one.
+; MOD_HASH is the tree hash of this puzzle before currying, which the
+; puzzle needs to compute its next puzzle hash.
+(mod (MOD_HASH COUNT my_amount)
+  (include condition_codes.clib)
+  (include curry.clib)
+
+  (defun-inline counter_puzzle_hash (MOD_HASH count)
+    (curry_hashes MOD_HASH (sha256 1 MOD_HASH) (sha256 1 count)))
+
+  (list
+    (list ASSERT_MY_AMOUNT my_amount)
+    (list CREATE_COIN (counter_puzzle_hash MOD_HASH (+ COUNT 1)) my_amount)))

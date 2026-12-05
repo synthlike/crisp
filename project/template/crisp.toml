@@ -1,0 +1,3 @@
+# crisp.toml marks the root of a crisp project.
+[project]
+name = "{{name}}"

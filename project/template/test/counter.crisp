@@ -1,0 +1,27 @@
+; Tests for puzzles/counter.clsp. Run them with: crisp test
+
+(def counter-mod (compile-file "puzzles/counter.clsp"))
+
+; The counter puzzle at a count: the mod curried with its own hash.
+(def (counter count)
+  (curry counter-mod (tree-hash counter-mod) count))
+
+(test "a spend recreates the counter with the next count"
+  (assert-eq (run (counter 1) '(100))
+             (ok `((,ASSERT_MY_AMOUNT 100)
+                   (,CREATE_COIN ,(tree-hash (counter 2)) 100)))))
+
+(test "the coin moves to the next count on chain"
+  (let ((s (sim/new))
+        (coin (sim/mint s (tree-hash (counter 0)) 1000)))
+    (assert-eq (sim/push s (list (spend coin (counter 0) '(1000)))) (ok "SUCCESS"))
+    (sim/farm s)
+    (assert (sim/spent? s coin))
+    (assert-eq (sim/coins s (tree-hash (counter 1)))
+               (list (list (coin-id coin) (tree-hash (counter 1)) 1000)))))
+
+(test "a spend that lies about the amount is rejected"
+  (let ((s (sim/new))
+        (coin (sim/mint s (tree-hash (counter 0)) 1000)))
+    (assert-err (sim/push s (list (spend coin (counter 0) '(999))))
+                (:mempool "ASSERT_MY_AMOUNT_FAILED"))))

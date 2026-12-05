@@ -1,2 +1,7 @@
 crisp
 Copyright 2026 synthlike
+
+The Chialisp include files in project/template/include are from
+chia_puzzles (https://github.com/Chia-Network/chia_puzzles, commit
+c8a5d6329526fbe4186884cd5f79258b574297de), Copyright Chia Network Inc.,
+licensed under the Apache License 2.0.
