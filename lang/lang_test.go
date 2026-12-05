@@ -1,0 +1,244 @@
+package lang
+
+import (
+	"bytes"
+	"strings"
+	"testing"
+)
+
+// eval evaluates src as a file and formats the last value.
+func eval(t *testing.T, src string) (string, error) {
+	t.Helper()
+	in := New()
+	var out bytes.Buffer
+	in.Out = &out
+	v, err := in.Load("t.crisp", src)
+	if err != nil {
+		return "", err
+	}
+	return Format(v), nil
+}
+
+func TestEval(t *testing.T) {
+	for _, tc := range []struct{ src, want string }{
+		// atoms and their printing
+		{`42`, `42`},
+		{`-7`, `-7`},
+		{`1_000_000`, `1000000`},
+		{`1xch`, `1000000000000`},
+		{`0.000001xch`, `1000000`},
+		{`0xCAFE`, `0xcafe`},
+		{`0xabc`, `0x0abc`},
+		{`"hi"`, `"hi"`},
+		{`#t`, `#t`},
+		{`:raise`, `:raise`},
+		{`()`, `()`},
+		{`'(1 "two" 0x03 . four)`, `(1 "two" 0x03 . "four")`},
+		{`'foo`, `"foo"`},
+		{`'(a b)`, `(97 98)`},
+		{`'[1 2]`, `(1 2)`},
+		// CLVM's data: 0, "" and () are one atom; atoms compare by bytes
+		{`(= 0 '())`, `#t`},
+		{`(= "" ())`, `#t`},
+		{`(= 1 0x01)`, `#t`},
+		{`(= "a" 97)`, `#t`},
+		{`(= 128 0x80)`, `#f`},
+		{`(= #t 1)`, `#f`},
+		{`(= '(1 (2)) (list 1 (list 2)))`, `#t`},
+		// arithmetic, floored as CLVM's
+		{`(+ 1 2 3)`, `6`},
+		{`(+)`, `0`},
+		{`(- 10 3 2)`, `5`},
+		{`(- 5)`, `-5`},
+		{`(* 2 1xch)`, `2000000000000`},
+		{`(/ 7 2)`, `3`},
+		{`(/ -7 2)`, `-4`},
+		{`(/ 7 -2)`, `-4`},
+		{`(/ -7 -2)`, `3`},
+		{`(mod -7 2)`, `1`},
+		{`(mod 7 -2)`, `-1`},
+		{`(mod -7 -2)`, `-1`},
+		{`(< 1 2)`, `#t`},
+		{`(>= 2 2)`, `#t`},
+		{`(+ 0xff 1)`, `0`},
+		// atoms
+		{`(concat "ab" "cd")`, `"abcd"`},
+		{`(concat 0x01 "a")`, `0x0161`},
+		{`(substr "hello" 1 3)`, `"el"`},
+		{`(strlen 0xcafe)`, `2`},
+		{`(int 0x0100)`, `256`},
+		{`(hex 256)`, `0x0100`},
+		{`(str "n=" 5 " " '(1 2))`, `"n=5 (1 2)"`},
+		// lists
+		{`(list 1 2 3)`, `(1 2 3)`},
+		{`(list)`, `()`},
+		{`(cons 1 2)`, `(1 . 2)`},
+		{`(first '(1 2))`, `1`},
+		{`(rest '(1 2))`, `(2)`},
+		{`(rest '(1))`, `()`},
+		{`(nil? (rest '(1)))`, `#t`},
+		{`(nil? 0)`, `#t`},
+		{`(pair? '(1))`, `#t`},
+		{`(atom? ())`, `#t`},
+		{`(length '(1 2 3))`, `3`},
+		{`(nth '(a b c) 2)`, `99`},
+		{`(append '(1) '() '(2 3))`, `(1 2 3)`},
+		{`(reverse '(1 2 3))`, `(3 2 1)`},
+		{`(map (fn (x) (* x x)) '(1 2 3))`, `(1 4 9)`},
+		{`(filter (fn (x) (> x 1)) '(1 2 3))`, `(2 3)`},
+		{`(reduce + 0 '(1 2 3))`, `6`},
+		// quasiquote
+		{"(let ((x 5)) `(1 ,x ,(+ x 1)))", `(1 5 6)`},
+		{"(let ((xs '(2 3))) `(1 ,@xs 4))", `(1 2 3 4)`},
+		{"`(a . ,(+ 1 1))", `(97 . 2)`},
+		// forms
+		{`(if (< 1 2) "yes" "no")`, `"yes"`},
+		{`(cond ((> 1 2) 1) ((> 2 1) 2) (else 3))`, `2`},
+		{`(cond ((> 1 2) 1) (else 3))`, `3`},
+		{`(and (< 1 2) (< 2 3))`, `#t`},
+		{`(and (< 2 1) (fail "not evaluated"))`, `#f`},
+		{`(or (< 2 1) (< 1 2))`, `#t`},
+		{`(not #f)`, `#t`},
+		{`(do 1 2 3)`, `3`},
+		{`(let ((a 1) (b (+ a 1))) (* a b))`, `2`},
+		{`(let (((x y . rest) '(1 2 3 4))) (list x y rest))`, `(1 2 (3 4))`},
+		{`((fn (a b) (- a b)) 5 3)`, `2`},
+		{`((fn args args) 1 2)`, `(1 2)`},
+		{`((fn (a . rest) rest) 1 2 3)`, `(2 3)`},
+		{"(def (fact n) (if (= n 0) 1 (* n (fact (- n 1)))))\n(fact 20)", `2432902008176640000`},
+		{"(def x 5)\n(def (add-x n) (+ n x))\n(add-x 1)", `6`},
+		{`(let ((add (fn (n) (fn (m) (+ n m))))) ((add 2) 3))`, `5`},
+		// match
+		{`(match '(51 0xab 100) ((51 ph amount) amount) (_ 0))`, `100`},
+		{`(match '(73 100) ((51 ph amount) amount) (_ "other"))`, `"other"`},
+		{`(match '(1 2 3) ((a . rest) rest))`, `(2 3)`},
+		{`(match () (() "empty") (_ "not"))`, `"empty"`},
+		{`(match (ok 5) ((err e) e) ((ok v) (+ v 1)))`, `6`},
+		{`(match (err '(:raise 7)) ((err (:raise v)) v))`, `7`},
+		{"(def CREATE_COIN 51)\n(match '(51 1 2) ((,CREATE_COIN ph amount) ph) (_ 0))", `1`},
+		{"(def CREATE_COIN 51)\n(match '(52 1 2) ((,CREATE_COIN ph amount) ph) (_ 0))", `0`},
+		{`(match "foo" ('foo 1) (_ 2))`, `1`},
+		{`(match #t (#f 0) (#t 1))`, `1`},
+		// results
+		{`(ok 1)`, `(ok 1)`},
+		{`(unwrap (ok 1))`, `1`},
+		{`(err? (err "x"))`, `#t`},
+		{`(ok? (err "x"))`, `#f`},
+		{`(= (ok '(1)) (ok (list 1)))`, `#t`},
+		{`(assert-err (err '(:raise 1)) (:raise _))`, `#t`},
+		{`(assert-eq (+ 1 1) 2)`, `#t`},
+	} {
+		got, err := eval(t, tc.src)
+		if err != nil {
+			t.Errorf("%s: %v", tc.src, err)
+			continue
+		}
+		if got != tc.want {
+			t.Errorf("%s = %s, want %s", tc.src, got, tc.want)
+		}
+	}
+}
+
+func TestFaults(t *testing.T) {
+	for _, tc := range []struct{ src, want string }{
+		{`(+ 1`, `t.crisp:1:1: this list is not closed`},
+		{`(+ 1]`, `t.crisp:1:5: ']' closes a list opened with '('`},
+		{`"abc`, `this string is not closed`},
+		{`0xzz`, `0xzz is not hex`},
+		{`1.5`, `not a number`},
+		{`0.0000000000001xch`, `at most 12 decimals`},
+		{`#x`, `booleans are #t and #f`},
+		{`(a . b c)`, `a dot must be followed by one form`},
+		{`nope`, `t.crisp:1:1: nope is not defined`},
+		{`(1 2)`, `1 is an atom 1, not a function`},
+		{`(if 1 2 3)`, `if needs #t or #f, and 1 is 1: compare it with = or test it with nil?`},
+		{`(if (nil? ()) 2)`, `if takes a condition, a then and an else`},
+		{`(+ 1 #t)`, `t.crisp:1:1: +: argument 2 is a bool #t, not an atom`},
+		{`(/ 1 0)`, `division by zero`},
+		{`(first ())`, `() is not a pair`},
+		{`(nth '(1) 1)`, `index 1 is outside the list, of 1 elements`},
+		{`(cons 1)`, `cons takes 2 arguments, not 1`},
+		{`((fn (a b) a) 1)`, `the arguments (1) don't fit fn's parameters (a b)`},
+		{`(let (((a b) '(1))) a)`, `(1) doesn't fit (a b)`},
+		{`(match 3 (1 "one"))`, `no pattern matches 3: add a _ arm`},
+		{`(match '(1 1) ((a a) a))`, `a appears twice in the pattern`},
+		{`(cond ((> 1 2) 1))`, `no cond clause holds`},
+		{`(unwrap (err "boom"))`, `unwrap: the value is (err "boom")`},
+		{`(fail "bad" 5)`, `fail: bad 5`},
+		{"(def x 1)\n(def x 2)", `t.crisp:2:6: x is already defined`},
+		{`(def + 1)`, `+ is already defined`},
+		{`(let ((x 1)) (def y 2))`, `def belongs at the top level`},
+		{`(do (err "lost") 1)`, `(err "lost") returned (err "lost"), which was dropped`},
+		{"(err 1)\n2", `(err 1) returned (err 1), which was dropped`},
+		{`(assert (= 1 2))`, `assertion failed: (= 1 2)`},
+		{`(assert (= 1 2) "math")`, `assertion failed: (= 1 2): math`},
+		{`(assert-eq (+ 1 1) 3)`, "assertion failed: (assert-eq (+ 1 1) 3)\n    actual:   2\n    expected: 3"},
+		{`(assert-err (ok 1))`, "expected an (err ...), got (ok 1)"},
+		{`(assert-err (err 1) 2)`, "the error 1 doesn't match 2"},
+		{`,x`, `,x is outside a quasiquote`},
+		{"(def (loop n) (loop n))\n(loop 1)", `calls are nested more than 10000 deep`},
+		{`(test "a" #t)` + "\n" + `(test "a" #t)`, `there is already a test named "a"`},
+	} {
+		_, err := eval(t, tc.src)
+		if err == nil {
+			t.Errorf("%s: no error, want %q", tc.src, tc.want)
+			continue
+		}
+		if !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: error %q, want %q", tc.src, err, tc.want)
+		}
+	}
+}
+
+func TestTests(t *testing.T) {
+	in := New()
+	var out bytes.Buffer
+	in.Out = &out
+	_, err := in.Load("t.crisp", `
+(def (double n) (* 2 n))
+(test "doubles" (assert-eq (double 2) 4))
+(test "false fails" (= 1 2))
+(test "errors fail" (err :nope))
+(test "prints" (print "value:" (double 3) "text") #t)
+(test "faults fail" (assert-eq (double 2) 5))
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"", "t.crisp:4:1: the test returned #f", "t.crisp:5:1: the test returned (err :nope)", "", "assertion failed"}
+	if len(in.Tests) != len(want) {
+		t.Fatalf("%d tests, want %d", len(in.Tests), len(want))
+	}
+	for i, tc := range in.Tests {
+		_, err := in.RunTest(tc)
+		switch {
+		case want[i] == "" && err != nil:
+			t.Errorf("%s: %v", tc.Name, err)
+		case want[i] != "" && (err == nil || !strings.Contains(err.Error(), want[i])):
+			t.Errorf("%s: error %v, want %q", tc.Name, err, want[i])
+		}
+	}
+	if out.String() != "value: 6 text\n" {
+		t.Errorf("printed %q", out.String())
+	}
+}
+
+func TestRead(t *testing.T) {
+	forms, err := Read("f", "; a comment\n(def (f x)\n  (+ x 1)) ; trailing\n'x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(forms) != 2 {
+		t.Fatalf("%d forms", len(forms))
+	}
+	if forms[0].Pos != (Pos{"f", 2, 1}) || forms[0].Src != "(def (f x)\n  (+ x 1))" {
+		t.Errorf("first form at %v: %q", forms[0].Pos, forms[0].Src)
+	}
+	body := forms[0].Items[2]
+	if body.Pos != (Pos{"f", 3, 3}) {
+		t.Errorf("body at %v", body.Pos)
+	}
+	if forms[1].Head() != "quote" || forms[1].Src != "'x" {
+		t.Errorf("quote read as %q %q", forms[1].Head(), forms[1].Src)
+	}
+}

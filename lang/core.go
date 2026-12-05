@@ -1,0 +1,390 @@
+package lang
+
+import (
+	"errors"
+	"fmt"
+	"math/big"
+	"strings"
+)
+
+// AtomArg is args[i] as an atom, or an error naming the function's
+// argument.
+func AtomArg(args []Value, i int) (Atom, error) {
+	a, ok := args[i].(Atom)
+	if !ok {
+		return Atom{}, fmt.Errorf("argument %d is %s %s %s, not an atom", i+1, article(TypeName(args[i])), TypeName(args[i]), Format(args[i]))
+	}
+	return a, nil
+}
+
+// IntArg is args[i] as a number.
+func IntArg(args []Value, i int) (*big.Int, error) {
+	a, err := AtomArg(args, i)
+	if err != nil {
+		return nil, err
+	}
+	return a.Number(), nil
+}
+
+// ListArg is args[i] as a list.
+func ListArg(args []Value, i int) ([]Value, error) {
+	items, ok := Items(args[i])
+	if !ok {
+		return nil, fmt.Errorf("argument %d is %s, not a list", i+1, Format(args[i]))
+	}
+	return items, nil
+}
+
+// FuncArg is args[i] as a function.
+func FuncArg(args []Value, i int) (*Func, error) {
+	f, ok := args[i].(*Func)
+	if !ok {
+		return nil, fmt.Errorf("argument %d is %s, not a function", i+1, Format(args[i]))
+	}
+	return f, nil
+}
+
+func boolArg(args []Value, i int) (Bool, error) {
+	b, ok := args[i].(Bool)
+	if !ok {
+		return false, fmt.Errorf("argument %d is %s, not #t or #f", i+1, Format(args[i]))
+	}
+	return b, nil
+}
+
+func installCore(in *Interp) {
+	arith := func(name string, unit int64, op func(a, b *big.Int) *big.Int) {
+		in.Builtin(name, 0, -1, func(_ *Interp, args []Value) (Value, error) {
+			acc := big.NewInt(unit)
+			for i := range args {
+				n, err := IntArg(args, i)
+				if err != nil {
+					return nil, err
+				}
+				acc = op(acc, n)
+			}
+			return Int(acc), nil
+		})
+	}
+	arith("+", 0, func(a, b *big.Int) *big.Int { return new(big.Int).Add(a, b) })
+	arith("*", 1, func(a, b *big.Int) *big.Int { return new(big.Int).Mul(a, b) })
+	in.Builtin("-", 1, -1, func(_ *Interp, args []Value) (Value, error) {
+		acc, err := IntArg(args, 0)
+		if err != nil {
+			return nil, err
+		}
+		if len(args) == 1 {
+			return Int(new(big.Int).Neg(acc)), nil
+		}
+		acc = new(big.Int).Set(acc)
+		for i := 1; i < len(args); i++ {
+			n, err := IntArg(args, i)
+			if err != nil {
+				return nil, err
+			}
+			acc.Sub(acc, n)
+		}
+		return Int(acc), nil
+	})
+	// / and mod round toward negative infinity, as CLVM's do
+	divide := func(name string, pick func(q, m *big.Int) *big.Int) {
+		in.Builtin(name, 2, 2, func(_ *Interp, args []Value) (Value, error) {
+			a, err := IntArg(args, 0)
+			if err != nil {
+				return nil, err
+			}
+			b, err := IntArg(args, 1)
+			if err != nil {
+				return nil, err
+			}
+			if b.Sign() == 0 {
+				return nil, errors.New("division by zero")
+			}
+			q, m := new(big.Int).DivMod(a, b, new(big.Int))
+			// DivMod is Euclidean: make the remainder take b's sign
+			if m.Sign() != 0 && b.Sign() < 0 {
+				q.Sub(q, big.NewInt(1))
+				m.Add(m, b)
+			}
+			return Int(pick(q, m)), nil
+		})
+	}
+	divide("/", func(q, _ *big.Int) *big.Int { return q })
+	divide("mod", func(_, m *big.Int) *big.Int { return m })
+
+	compare := func(name string, ok func(c int) bool) {
+		in.Builtin(name, 2, 2, func(_ *Interp, args []Value) (Value, error) {
+			a, err := IntArg(args, 0)
+			if err != nil {
+				return nil, err
+			}
+			b, err := IntArg(args, 1)
+			if err != nil {
+				return nil, err
+			}
+			return Bool(ok(a.Cmp(b))), nil
+		})
+	}
+	compare("<", func(c int) bool { return c < 0 })
+	compare(">", func(c int) bool { return c > 0 })
+	compare("<=", func(c int) bool { return c <= 0 })
+	compare(">=", func(c int) bool { return c >= 0 })
+	in.Builtin("=", 2, 2, func(_ *Interp, args []Value) (Value, error) {
+		return Bool(Equal(args[0], args[1])), nil
+	})
+	in.Builtin("not", 1, 1, func(_ *Interp, args []Value) (Value, error) {
+		b, err := boolArg(args, 0)
+		return !b, err
+	})
+
+	// atoms
+	in.Builtin("concat", 0, -1, func(_ *Interp, args []Value) (Value, error) {
+		var b []byte
+		hint := HintString
+		for i := range args {
+			a, err := AtomArg(args, i)
+			if err != nil {
+				return nil, err
+			}
+			if a.Hint != HintString {
+				hint = HintBytes
+			}
+			b = append(b, a.Bytes...)
+		}
+		return Atom{Bytes: b, Hint: hint}, nil
+	})
+	in.Builtin("substr", 2, 3, func(_ *Interp, args []Value) (Value, error) {
+		a, err := AtomArg(args, 0)
+		if err != nil {
+			return nil, err
+		}
+		bound := func(i int) (int, error) {
+			n, err := IntArg(args, i)
+			if err != nil {
+				return 0, err
+			}
+			if !n.IsInt64() || n.Int64() < 0 || n.Int64() > int64(len(a.Bytes)) {
+				return 0, fmt.Errorf("%s is outside the atom, of %d bytes", n, len(a.Bytes))
+			}
+			return int(n.Int64()), nil
+		}
+		start, err := bound(1)
+		if err != nil {
+			return nil, err
+		}
+		end := len(a.Bytes)
+		if len(args) == 3 {
+			if end, err = bound(2); err != nil {
+				return nil, err
+			}
+		}
+		if end < start {
+			return nil, fmt.Errorf("the end %d is before the start %d", end, start)
+		}
+		return Atom{Bytes: a.Bytes[start:end], Hint: a.Hint}, nil
+	})
+	in.Builtin("strlen", 1, 1, func(_ *Interp, args []Value) (Value, error) {
+		a, err := AtomArg(args, 0)
+		return Int64(int64(len(a.Bytes))), err
+	})
+	rehint := func(name string, h Hint) {
+		in.Builtin(name, 1, 1, func(_ *Interp, args []Value) (Value, error) {
+			a, err := AtomArg(args, 0)
+			return Atom{Bytes: a.Bytes, Hint: h}, err
+		})
+	}
+	rehint("int", HintInt)
+	rehint("hex", HintBytes)
+	in.Builtin("str", 0, -1, func(_ *Interp, args []Value) (Value, error) {
+		var sb strings.Builder
+		for _, a := range args {
+			sb.WriteString(Display(a))
+		}
+		return String(sb.String()), nil
+	})
+
+	// lists
+	in.Builtin("list", 0, -1, func(_ *Interp, args []Value) (Value, error) { return List(args...), nil })
+	in.Builtin("cons", 2, 2, func(_ *Interp, args []Value) (Value, error) { return &Pair{args[0], args[1]}, nil })
+	pairArg := func(args []Value) (*Pair, error) {
+		p, ok := args[0].(*Pair)
+		if !ok {
+			return nil, fmt.Errorf("%s is not a pair", Format(args[0]))
+		}
+		return p, nil
+	}
+	in.Builtin("first", 1, 1, func(_ *Interp, args []Value) (Value, error) {
+		p, err := pairArg(args)
+		if err != nil {
+			return nil, err
+		}
+		return p.First, nil
+	})
+	in.Builtin("rest", 1, 1, func(_ *Interp, args []Value) (Value, error) {
+		p, err := pairArg(args)
+		if err != nil {
+			return nil, err
+		}
+		return p.Rest, nil
+	})
+	in.Builtin("nil?", 1, 1, func(_ *Interp, args []Value) (Value, error) { return Bool(IsNil(args[0])), nil })
+	in.Builtin("pair?", 1, 1, func(_ *Interp, args []Value) (Value, error) {
+		_, ok := args[0].(*Pair)
+		return Bool(ok), nil
+	})
+	in.Builtin("atom?", 1, 1, func(_ *Interp, args []Value) (Value, error) {
+		_, ok := args[0].(Atom)
+		return Bool(ok), nil
+	})
+	in.Builtin("length", 1, 1, func(_ *Interp, args []Value) (Value, error) {
+		items, err := ListArg(args, 0)
+		return Int64(int64(len(items))), err
+	})
+	in.Builtin("nth", 2, 2, func(_ *Interp, args []Value) (Value, error) {
+		items, err := ListArg(args, 0)
+		if err != nil {
+			return nil, err
+		}
+		n, err := IntArg(args, 1)
+		if err != nil {
+			return nil, err
+		}
+		if !n.IsInt64() || n.Int64() < 0 || n.Int64() >= int64(len(items)) {
+			return nil, fmt.Errorf("index %s is outside the list, of %d elements", n, len(items))
+		}
+		return items[n.Int64()], nil
+	})
+	in.Builtin("append", 0, -1, func(_ *Interp, args []Value) (Value, error) {
+		var all []Value
+		for i := range args {
+			items, err := ListArg(args, i)
+			if err != nil {
+				return nil, err
+			}
+			all = append(all, items...)
+		}
+		return List(all...), nil
+	})
+	in.Builtin("reverse", 1, 1, func(_ *Interp, args []Value) (Value, error) {
+		items, err := ListArg(args, 0)
+		if err != nil {
+			return nil, err
+		}
+		var l Value = Nil
+		for _, v := range items {
+			l = &Pair{v, l}
+		}
+		return l, nil
+	})
+	in.Builtin("map", 2, 2, func(in *Interp, args []Value) (Value, error) {
+		f, err := FuncArg(args, 0)
+		if err != nil {
+			return nil, err
+		}
+		items, err := ListArg(args, 1)
+		if err != nil {
+			return nil, err
+		}
+		out := make([]Value, len(items))
+		for i, v := range items {
+			if out[i], err = in.Apply(f, []Value{v}); err != nil {
+				return nil, err
+			}
+		}
+		return List(out...), nil
+	})
+	in.Builtin("filter", 2, 2, func(in *Interp, args []Value) (Value, error) {
+		f, err := FuncArg(args, 0)
+		if err != nil {
+			return nil, err
+		}
+		items, err := ListArg(args, 1)
+		if err != nil {
+			return nil, err
+		}
+		var out []Value
+		for _, v := range items {
+			keep, err := in.Apply(f, []Value{v})
+			if err != nil {
+				return nil, err
+			}
+			b, ok := keep.(Bool)
+			if !ok {
+				return nil, fmt.Errorf("the function returned %s for %s, not #t or #f", Format(keep), Format(v))
+			}
+			if b {
+				out = append(out, v)
+			}
+		}
+		return List(out...), nil
+	})
+	in.Builtin("reduce", 3, 3, func(in *Interp, args []Value) (Value, error) {
+		f, err := FuncArg(args, 0)
+		if err != nil {
+			return nil, err
+		}
+		items, err := ListArg(args, 2)
+		if err != nil {
+			return nil, err
+		}
+		acc := args[1]
+		for _, v := range items {
+			if acc, err = in.Apply(f, []Value{acc, v}); err != nil {
+				return nil, err
+			}
+		}
+		return acc, nil
+	})
+
+	// results
+	in.Builtin("ok", 1, 1, func(_ *Interp, args []Value) (Value, error) { return &Result{Ok: true, Value: args[0]}, nil })
+	in.Builtin("err", 1, 1, func(_ *Interp, args []Value) (Value, error) { return &Result{Value: args[0]}, nil })
+	resultArg := func(args []Value) (*Result, error) {
+		r, ok := args[0].(*Result)
+		if !ok {
+			return nil, fmt.Errorf("%s is not (ok ...) or (err ...)", Format(args[0]))
+		}
+		return r, nil
+	}
+	in.Builtin("ok?", 1, 1, func(_ *Interp, args []Value) (Value, error) {
+		r, err := resultArg(args)
+		if err != nil {
+			return nil, err
+		}
+		return Bool(r.Ok), nil
+	})
+	in.Builtin("err?", 1, 1, func(_ *Interp, args []Value) (Value, error) {
+		r, err := resultArg(args)
+		if err != nil {
+			return nil, err
+		}
+		return Bool(!r.Ok), nil
+	})
+	in.Builtin("unwrap", 1, 1, func(_ *Interp, args []Value) (Value, error) {
+		r, err := resultArg(args)
+		if err != nil {
+			return nil, err
+		}
+		if !r.Ok {
+			return nil, fmt.Errorf("the value is %s", Format(r))
+		}
+		return r.Value, nil
+	})
+
+	// output and faults
+	in.Builtin("print", 0, -1, func(in *Interp, args []Value) (Value, error) {
+		parts := make([]string, len(args))
+		for i, a := range args {
+			parts[i] = Display(a)
+		}
+		fmt.Fprintln(in.Out, strings.Join(parts, " "))
+		return Nil, nil
+	})
+	in.Builtin("fail", 1, -1, func(_ *Interp, args []Value) (Value, error) {
+		parts := make([]string, len(args))
+		for i, a := range args {
+			parts[i] = Display(a)
+		}
+		return nil, errors.New(strings.Join(parts, " "))
+	})
+}
