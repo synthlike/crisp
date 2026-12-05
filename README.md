@@ -1,9 +1,9 @@
 # crisp
 
 A toolkit for developing Chia puzzles, in the spirit of Foundry's forge:
-`crisp new` starts a project, `crisp build` compiles its puzzles,
-`crisp test` runs its tests, and `crisp mutate` checks that the tests
-would notice a broken puzzle. Tests are
+`crisp new` starts a project, `crisp add` copies in chia's puzzles,
+`crisp build` compiles its puzzles, `crisp test` runs its tests, and
+`crisp mutate` checks that the tests would notice a broken puzzle. Tests are
 written in crisp, a small lisp whose data is CLVM's, so puzzle outputs,
 solutions and curried arguments are ordinary values. Tests compile
 Chialisp with go-clsp, run it on go-clvm, and spend coins in go-chia's
@@ -35,6 +35,7 @@ A test's cost is the CLVM cost of the puzzles it runs, plus the full cost
 | Command | What it does |
 | --- | --- |
 | `crisp new [-no-git] <dir>` | Start a project: `crisp.toml`, a counter puzzle in `puzzles/`, its tests in `test/`, and chia_puzzles' include files in `include/`; `git init` unless `-no-git` or the directory is already in a repository |
+| `crisp add -from <folder> [-dir d] <puzzle...>` | Copy puzzles from another project, such as chia_puzzles, with the include files they need, check each compiles to the program the source keeps, and record them in `crisp.toml` ([Chia's puzzles](#chias-puzzles)) |
 | `crisp build [path...]` | Compile the puzzles in `puzzles/`, or the `.clsp` files and directories given, to `out/`. It exits 1 if a puzzle fails to compile |
 | `crisp test [-match re] [-v] [path...]` | Run the tests in `test/`, or in the files and directories given. `-match` selects tests by name; `-v` shows what passing tests print, as failing tests always do. It exits 1 if a test fails |
 | `crisp mutate [-test path] [-match re] [-j n] [-v] [puzzle...]` | Change the puzzles in `puzzles/`, or those given, in small ways, run the tests against each change, and report the changes no test notices ([Mutation testing](#mutation-testing)). It exits 1 if one survives |
@@ -59,6 +60,48 @@ Compiled 1 puzzle in 39ms: out/
 A puzzle that fails to compile loses its old output, and building every
 puzzle removes the outputs of puzzles that are gone. Projects ignore
 `out/` in git.
+
+## Chia's puzzles
+
+A project that uses chia's puzzles, such as the singleton top layer or
+CATs, needs them compiled exactly as chia deploys them, or every puzzle
+hash is wrong. `crisp add` copies them from a chia_puzzles checkout, or
+any project laid out like it:
+
+```sh
+crisp add -from ~/src/chia_puzzles settlement_payments cat_v2
+```
+
+```
+Adding from /Users/you/src/chia_puzzles at 1afa173e38de
+  puzzles/chia/settlement_payments.clsp  copied; matches puzzles/settlement_payments.clsp.hex
+  puzzles/chia/cat_v2.clsp               copied; matches puzzles/cat_puzzles/cat_v2.clsp.hex
+  include/condition_codes.clib           already here
+  include/utility_macros.clib            already here
+  include/curry-and-treehash.clib        copied
+  include/cat_truths.clib                copied
+Recorded in crisp.toml, checked by test/vendored.crisp
+```
+
+- A puzzle is named by its file name, found anywhere in the source, or
+  by its path there when the name is in more than one place. It goes in
+  `puzzles/chia/`, or the directory `-dir` gives.
+- The include files it needs are found from its `include`s, and theirs:
+  beside the file that includes them, or anywhere in the source if the
+  name is there once. They go in `include/`.
+- Each puzzle is compiled in the source and compared with the program
+  beside it (`name.clsp.hex`, as chia_puzzles keeps them). A puzzle that
+  compiles differently is refused. A source without compiled programs is
+  recorded with the hash its puzzles compile to.
+- Nothing changes unless every puzzle is found and checks, and no file
+  in the project would be replaced by a different one.
+
+The files, where they came from, the commit if the source is a git
+repository, and each puzzle's tree hash go in `crisp.toml`, in a
+`[[vendor]]` section that `crisp add` rewrites; the rest of the file is
+left as it was. `test/vendored.crisp` is generated from it, a test per
+puzzle that it still compiles to that hash, so a copy that drifts or a
+compiler that changes fails a test.
 
 ## A test file
 
@@ -293,4 +336,5 @@ another bundle, to show it replays or doesn't.
 | `runner` | Runs test files and reports them |
 | `mutate` | Mutation testing: mutates puzzles and runs the tests against each |
 | `project` | Creates projects and finds their root |
+| `vendoring` | Copies puzzles from another project into one, as `crisp add` does |
 | `cmd/crisp` | The command |

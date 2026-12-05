@@ -1,7 +1,7 @@
 // Command crisp is a toolkit for developing Chia puzzles: crisp new
-// starts a project, crisp build compiles its puzzles, crisp test runs its
-// tests, and crisp mutate checks that the tests notice changes to the
-// puzzles.
+// starts a project, crisp add copies in puzzles from another project,
+// crisp build compiles its puzzles, crisp test runs its tests, and crisp
+// mutate checks that the tests notice changes to the puzzles.
 package main
 
 import (
@@ -18,12 +18,16 @@ import (
 	"github.com/synthlike/crisp/mutate"
 	"github.com/synthlike/crisp/project"
 	"github.com/synthlike/crisp/runner"
+	"github.com/synthlike/crisp/vendoring"
 )
 
 const usage = `crisp develops Chia puzzles.
 
 usage:
   crisp new [-no-git] <dir>              start a project in dir
+  crisp add -from <folder> [-dir d] <puzzle...>
+                                         copy puzzles from another project, such as
+                                         chia_puzzles, with the include files they need
   crisp build [path...]                  compile the project's puzzles, or those in path, to out/
   crisp test [-match re] [-v] [path...]  run the project's tests, or those in path
   crisp mutate [-test path] [-match re] [-j n] [-v] [puzzle...]
@@ -45,6 +49,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 	switch args[0] {
 	case "new":
 		return newCmd(args[1:], stdout, stderr)
+	case "add":
+		return addCmd(args[1:], stdout, stderr)
 	case "build":
 		return buildCmd(args[1:], stdout, stderr)
 	case "test":
@@ -88,6 +94,30 @@ func newCmd(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "  %s\n", f)
 	}
 	fmt.Fprintf(stdout, "\nRun its tests:\n  cd %s && crisp test\n", dir)
+	return 0
+}
+
+func addCmd(args []string, stdout, stderr io.Writer) int {
+	fs := flags("add", stderr)
+	from := fs.String("from", "", "the folder to copy from")
+	dir := fs.String("dir", vendoring.DefaultDir, "where the puzzles go in the project")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if *from == "" || fs.NArg() == 0 {
+		fmt.Fprint(stderr, "usage: crisp add -from <folder> [-dir d] <puzzle...>\n")
+		return 2
+	}
+	root, err := project.FindRoot(".")
+	if err != nil {
+		fmt.Fprintf(stderr, "crisp: %v\n", err)
+		return 1
+	}
+	_, err = vendoring.Add(vendoring.Options{Root: root, From: *from, Puzzles: fs.Args(), Dir: *dir, Out: stdout})
+	if err != nil {
+		fmt.Fprintf(stderr, "crisp: %v\n", err)
+		return 1
+	}
 	return 0
 }
 
