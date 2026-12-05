@@ -1,0 +1,85 @@
+package lib
+
+import (
+	"bytes"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/synthlike/go-chia/chia"
+
+	"github.com/synthlike/crisp/lang"
+)
+
+func newInterp(t *testing.T) *lang.Interp {
+	t.Helper()
+	in := lang.New()
+	in.Out = &bytes.Buffer{}
+	in.Dir = "testdata"
+	Install(in)
+	return in
+}
+
+// TestCrisp runs the tests in testdata/lib_test.crisp.
+func TestCrisp(t *testing.T) {
+	in := newInterp(t)
+	src, err := os.ReadFile("testdata/lib_test.crisp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := in.Load("lib_test.crisp", string(src)); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range in.Tests {
+		t.Run(tc.Name, func(t *testing.T) {
+			if _, err := in.RunTest(tc); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+}
+
+// TestCurryMatchesGoChia checks curry and tree-hash against go-chia's.
+func TestCurryMatchesGoChia(t *testing.T) {
+	in := newInterp(t)
+	v, err := in.Load("t.crisp", `(curry '(16 2 5) 0xcafe '(1 2) 7)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := Program(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := chia.MustProgram("ff10ff02ff0580").Curry(chia.Atom([]byte{0xca, 0xfe}), chia.List(chia.Int(1), chia.Int(2)), chia.Int(7))
+	if !got.Equal(want) {
+		t.Errorf("curry = %s, want %s", got, want)
+	}
+	h, err := TreeHash(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if chia.Bytes32(h) != want.TreeHash() {
+		t.Errorf("tree hash %x, want %s", h, want.TreeHash())
+	}
+}
+
+func TestFaults(t *testing.T) {
+	for _, tc := range []struct{ src, want string }{
+		{`(compile "(mod (X) (+ X")`, "compile: "},
+		{`(compile-file "puzzles/missing.clsp")`, "no such file"},
+		{`(tree-hash (fn (x) x))`, "#<fn> is function, which can't be CLVM data"},
+		{`(curry 1 (sim/new))`, "#<sim> is sim, which can't be CLVM data"},
+		{`(coin-id '(1 2 3))`, "the parent ID is 1, not 32 bytes"},
+		{`(sim/mint (sim/new) 0x01 1)`, "the puzzle hash is 0x01, not 32 bytes"},
+		{`(sim/push (sim/new) '(1))`, "1 is not a spend"},
+		{`(sim/mint 1 (sha256 1) 1)`, "argument 1 is 1, not a sim"},
+		{`(standard-puzzle 0x01)`, "argument 1 is not a public key"},
+		{`(cost '(8) ())`, "clvm raise"},
+	} {
+		in := newInterp(t)
+		_, err := in.Load("t.crisp", tc.src)
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: error %v, want %q", tc.src, err, tc.want)
+		}
+	}
+}

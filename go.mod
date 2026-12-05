@@ -2,7 +2,11 @@ module github.com/synthlike/crisp
 
 go 1.27.0
 
-require github.com/synthlike/go-clvm v0.0.0
+require (
+	github.com/synthlike/go-chia v0.0.0-00010101000000-000000000000
+	github.com/synthlike/go-clsp v0.0.0-00010101000000-000000000000
+	github.com/synthlike/go-clvm v0.0.0
+)
 
 require (
 	github.com/bits-and-blooms/bitset v1.25.0 // indirect

@@ -1,0 +1,163 @@
+package lib
+
+import (
+	"crypto/sha256"
+	"fmt"
+	"math/big"
+	"strings"
+
+	"github.com/synthlike/go-chia/bls"
+	"github.com/synthlike/go-chia/chia"
+	"github.com/synthlike/go-chia/conditions"
+	"github.com/synthlike/go-chia/puzzles/standard"
+
+	"github.com/synthlike/crisp/lang"
+)
+
+// SecretKey is a BLS secret key, a host value: its public key is an atom.
+type SecretKey struct{ Key bls.SecretKey }
+
+func (SecretKey) TypeName() string { return "secret-key" }
+
+// CoinValue is c as crisp sees a coin: (parent-id puzzle-hash amount).
+func CoinValue(c chia.Coin) lang.Value {
+	return lang.List(lang.Bytes(c.ParentCoinInfo[:]), lang.Bytes(c.PuzzleHash[:]),
+		lang.Int(new(big.Int).SetUint64(c.Amount)))
+}
+
+// Coin is the coin v, (parent-id puzzle-hash amount).
+func Coin(v lang.Value) (chia.Coin, error) {
+	items, ok := lang.Items(v)
+	if !ok || len(items) != 3 {
+		return chia.Coin{}, fmt.Errorf("%s is not a coin: (parent-id puzzle-hash amount)", lang.Format(v))
+	}
+	parent, err := bytes32(items[0], "the parent ID")
+	if err != nil {
+		return chia.Coin{}, err
+	}
+	ph, err := bytes32(items[1], "the puzzle hash")
+	if err != nil {
+		return chia.Coin{}, err
+	}
+	amount, err := uint64Of(items[2], "the amount")
+	if err != nil {
+		return chia.Coin{}, err
+	}
+	return chia.Coin{ParentCoinInfo: parent, PuzzleHash: ph, Amount: amount}, nil
+}
+
+func bytes32(v lang.Value, what string) (chia.Bytes32, error) {
+	a, ok := v.(lang.Atom)
+	if !ok || len(a.Bytes) != 32 {
+		return chia.Bytes32{}, fmt.Errorf("%s is %s, not 32 bytes", what, lang.Format(v))
+	}
+	return chia.Bytes32(a.Bytes), nil
+}
+
+func uint64Of(v lang.Value, what string) (uint64, error) {
+	a, ok := v.(lang.Atom)
+	if !ok {
+		return 0, fmt.Errorf("%s is %s, not a number", what, lang.Format(v))
+	}
+	n := a.Number()
+	if n.Sign() < 0 || !n.IsUint64() {
+		return 0, fmt.Errorf("%s is %s, outside 0 to 2^64-1", what, n)
+	}
+	return n.Uint64(), nil
+}
+
+func secretKeyArg(args []lang.Value, i int) (bls.SecretKey, error) {
+	sk, ok := args[i].(SecretKey)
+	if !ok {
+		return bls.SecretKey{}, fmt.Errorf("argument %d is %s, not a secret key", i+1, lang.Format(args[i]))
+	}
+	return sk.Key, nil
+}
+
+func publicKeyArg(args []lang.Value, i int) (bls.PublicKey, error) {
+	a, err := lang.AtomArg(args, i)
+	if err != nil {
+		return bls.PublicKey{}, err
+	}
+	pk, err := bls.PublicKeyFromBytes(a.Bytes)
+	if err != nil {
+		return bls.PublicKey{}, fmt.Errorf("argument %d is not a public key: %w", i+1, err)
+	}
+	return pk, nil
+}
+
+// Opcodes are the condition opcodes by name, as condition_codes.clib has
+// them.
+func Opcodes() map[string]int64 {
+	m := map[string]int64{}
+	for op := range 256 {
+		name := conditions.Opcode(op).String()
+		if name != "" && strings.ToUpper(name) == name && !strings.ContainsAny(name, "()") {
+			m[name] = int64(op)
+		}
+	}
+	return m
+}
+
+func installChia(in *lang.Interp) {
+	for name, op := range Opcodes() {
+		in.Define(name, lang.Int64(op))
+	}
+	in.Builtin("coin-id", 1, 3, func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
+		v := args[0]
+		if len(args) == 3 {
+			v = lang.List(args...)
+		} else if len(args) != 1 {
+			return nil, fmt.Errorf("coin-id takes a coin, or its parent ID, puzzle hash and amount")
+		}
+		c, err := Coin(v)
+		if err != nil {
+			return nil, err
+		}
+		id := c.ID()
+		return lang.Bytes(id[:]), nil
+	})
+	in.Builtin("secret-key", 1, 1, func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
+		seed, err := lang.AtomArg(args, 0)
+		if err != nil {
+			return nil, err
+		}
+		h := sha256.Sum256(append([]byte("crisp test key "), seed.Bytes...))
+		sk, err := bls.KeyGen(h[:])
+		return SecretKey{sk}, err
+	})
+	in.Builtin("public-key", 1, 1, func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
+		sk, err := secretKeyArg(args, 0)
+		if err != nil {
+			return nil, err
+		}
+		pk := sk.PublicKey().Bytes()
+		return lang.Bytes(pk[:]), nil
+	})
+	in.Builtin("sign", 2, 2, func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
+		sk, err := secretKeyArg(args, 0)
+		if err != nil {
+			return nil, err
+		}
+		msg, err := lang.AtomArg(args, 1)
+		if err != nil {
+			return nil, err
+		}
+		sig := bls.Sign(sk, msg.Bytes).Bytes()
+		return lang.Bytes(sig[:]), nil
+	})
+	in.Builtin("standard-puzzle", 1, 1, func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
+		pk, err := publicKeyArg(args, 0)
+		if err != nil {
+			return nil, err
+		}
+		return FromProgram(standard.New(pk).Puzzle())
+	})
+	in.Builtin("standard-solution", 1, 1, func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
+		if _, ok := lang.Items(args[0]); !ok {
+			return nil, fmt.Errorf("%s is not a list of conditions", lang.Format(args[0]))
+		}
+		// (() (q . conditions) ()): the delegated puzzle returns them
+		return lang.List(lang.Nil, &lang.Pair{First: lang.Atom{Bytes: []byte{1}}, Rest: args[0]}, lang.Nil), nil
+	})
+}

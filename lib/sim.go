@@ -1,0 +1,215 @@
+package lib
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/synthlike/go-chia/bls"
+	"github.com/synthlike/go-chia/chia"
+	"github.com/synthlike/go-chia/puzzles/standard"
+	"github.com/synthlike/go-chia/rpc"
+	"github.com/synthlike/go-chia/sign"
+	"github.com/synthlike/go-chia/sim"
+
+	"github.com/synthlike/crisp/lang"
+)
+
+// Sim is a go-chia simulator: an in-memory coin set and mempool that
+// validates spend bundles as a node does. It is crisp's one value that
+// changes.
+type Sim struct{ S *sim.Sim }
+
+func (Sim) TypeName() string { return "sim" }
+
+func simArg(args []lang.Value) (*sim.Sim, error) {
+	s, ok := args[0].(Sim)
+	if !ok {
+		return nil, fmt.Errorf("argument 1 is %s, not a sim", lang.Format(args[0]))
+	}
+	return s.S, nil
+}
+
+// CoinSpend is the spend v, (coin puzzle solution).
+func CoinSpend(v lang.Value) (chia.CoinSpend, error) {
+	items, ok := lang.Items(v)
+	if !ok || len(items) != 3 {
+		return chia.CoinSpend{}, fmt.Errorf("%s is not a spend: (coin puzzle solution)", lang.Format(v))
+	}
+	c, err := Coin(items[0])
+	if err != nil {
+		return chia.CoinSpend{}, err
+	}
+	puzzle, err := Program(items[1])
+	if err != nil {
+		return chia.CoinSpend{}, err
+	}
+	solution, err := Program(items[2])
+	if err != nil {
+		return chia.CoinSpend{}, err
+	}
+	return chia.NewCoinSpend(c, puzzle, solution), nil
+}
+
+func errResult(kind string, msg string) lang.Value {
+	return &lang.Result{Value: lang.List(lang.Keyword(kind), lang.String(msg))}
+}
+
+// push signs spends with keys, and their synthetic keys, and offers the
+// bundle to the simulator: (ok "SUCCESS"), (err (:pending "CODE")) for a
+// bundle kept until it is valid, (err (:mempool "CODE")) for one
+// rejected, and (err (:sign "...")) for a signature no key gives.
+func push(s *sim.Sim, spends []chia.CoinSpend, keys []bls.SecretKey) lang.Value {
+	signer := sign.NewKeySigner()
+	for _, sk := range keys {
+		signer.Add(sk)
+		signer.Add(standard.SyntheticSecretKey(sk))
+	}
+	sb, err := sign.SpendBundle(context.Background(), spends, s.Network(), signer)
+	var missing *sign.MissingKeyError
+	switch {
+	case errors.As(err, &missing):
+		return errResult("sign", err.Error())
+	case err != nil:
+		// a puzzle that fails to run: let the simulator say why
+		sb = chia.SpendBundle{CoinSpends: spends, AggregatedSignature: bls.Aggregate()}
+	}
+	status, err := s.PushTx(sb)
+	if err == nil {
+		return &lang.Result{Ok: true, Value: lang.String(status)}
+	}
+	kind := "mempool"
+	if status == rpc.StatusPending {
+		kind = "pending"
+	}
+	if code := sim.ErrorCode(err); code != 0 {
+		return errResult(kind, code.String())
+	}
+	return errResult(kind, err.Error())
+}
+
+func installSim(in *lang.Interp) {
+	in.Builtin("sim/new", 0, 0, func(_ *lang.Interp, _ []lang.Value) (lang.Value, error) {
+		return Sim{sim.New()}, nil
+	})
+	in.Builtin("sim/mint", 3, 3, func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
+		s, err := simArg(args)
+		if err != nil {
+			return nil, err
+		}
+		ph, err := bytes32(args[1], "the puzzle hash")
+		if err != nil {
+			return nil, err
+		}
+		amount, err := uint64Of(args[2], "the amount")
+		if err != nil {
+			return nil, err
+		}
+		return CoinValue(s.Mint(ph, amount)), nil
+	})
+	in.Builtin("spend", 3, 3, func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
+		if _, err := Coin(args[0]); err != nil {
+			return nil, err
+		}
+		for _, v := range args[1:] {
+			if _, err := Data(v); err != nil {
+				return nil, err
+			}
+		}
+		return lang.List(args...), nil
+	})
+	in.Builtin("sim/push", 2, 3, func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
+		s, err := simArg(args)
+		if err != nil {
+			return nil, err
+		}
+		items, err := lang.ListArg(args, 1)
+		if err != nil {
+			return nil, err
+		}
+		var spends []chia.CoinSpend
+		for _, v := range items {
+			cs, err := CoinSpend(v)
+			if err != nil {
+				return nil, err
+			}
+			spends = append(spends, cs)
+		}
+		var keys []bls.SecretKey
+		if len(args) == 3 {
+			ks, err := lang.ListArg(args, 2)
+			if err != nil {
+				return nil, err
+			}
+			for i := range ks {
+				sk, err := secretKeyArg(ks, i)
+				if err != nil {
+					return nil, fmt.Errorf("the keys: %w", err)
+				}
+				keys = append(keys, sk)
+			}
+		}
+		return push(s, spends, keys), nil
+	})
+	in.Builtin("sim/farm", 1, 2, func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
+		s, err := simArg(args)
+		if err != nil {
+			return nil, err
+		}
+		var b sim.Block
+		if len(args) == 2 {
+			seconds, err := uint64Of(args[1], "the seconds")
+			if err != nil {
+				return nil, err
+			}
+			b = s.FarmAfter(seconds)
+		} else {
+			b = s.Farm()
+		}
+		return lang.Int64(int64(b.Height)), nil
+	})
+	in.Builtin("sim/coins", 2, 2, func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
+		s, err := simArg(args)
+		if err != nil {
+			return nil, err
+		}
+		ph, err := bytes32(args[1], "the puzzle hash")
+		if err != nil {
+			return nil, err
+		}
+		var coins []lang.Value
+		for _, r := range s.CoinRecordsByPuzzleHash(ph, rpc.CoinQuery{}) {
+			coins = append(coins, CoinValue(r.Coin))
+		}
+		return lang.List(coins...), nil
+	})
+	in.Builtin("sim/spent?", 2, 2, func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
+		s, err := simArg(args)
+		if err != nil {
+			return nil, err
+		}
+		c, err := Coin(args[1])
+		if err != nil {
+			return nil, err
+		}
+		r, ok := s.CoinRecord(c.ID())
+		if !ok {
+			return nil, fmt.Errorf("the sim has no coin %s", c.ID())
+		}
+		return lang.Bool(r.Spent), nil
+	})
+	in.Builtin("sim/height", 1, 1, func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
+		s, err := simArg(args)
+		if err != nil {
+			return nil, err
+		}
+		return lang.Int64(int64(s.Height())), nil
+	})
+	in.Builtin("sim/time", 1, 1, func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
+		s, err := simArg(args)
+		if err != nil {
+			return nil, err
+		}
+		return lang.Int64(int64(s.Timestamp())), nil
+	})
+}

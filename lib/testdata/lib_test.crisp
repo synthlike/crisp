@@ -1,0 +1,103 @@
+; Tests of crisp's Chia functions; lib_test.go runs them.
+
+(def anyone (compile "(mod conditions conditions)")) ; returns its solution
+(def anyone-ph (tree-hash anyone))
+
+(test "compile and run"
+  (assert-eq (run (compile "(mod (X) (* X X))") '(5)) (ok 25))
+  (assert-eq (run (compile-file "puzzles/square.clsp") '(7)) (ok 49)))
+
+(test "the compiled program is data"
+  (assert-eq (compile "(mod (X) (+ X 1))") '(16 2 (1 . 1))))
+
+(test "assemble"
+  (assert-eq (assemble "(a (q . 1) ())") '(2 (1 . 1) ())))
+
+(test "tree hashes"
+  (assert-eq (tree-hash 1) 0x9dcf97a184f32623d11a73124ceb99a5709b083721e878a16d78f596718ba7b2)
+  (assert-eq (tree-hash ()) 0x4bf5122f344554c53bde2ebb8cd2b7e3d1600ad631c385a5d7cce23c7785459a)
+  (assert-eq (tree-hash 1) (sha256 1 1))
+  (assert-eq (tree-hash '(1 . 2)) (sha256 2 (tree-hash 1) (tree-hash 2)))
+  (assert-eq (tree-hash #t) (tree-hash 1)))
+
+(test "currying"
+  (let ((add (compile "(mod (A B) (+ A B))")))
+    (assert-eq (curry add 2) `(2 (1 . ,add) (4 (1 . 2) 1)))
+    (assert-eq (run (curry add 2) '(3)) (ok 5))))
+
+(test "a raise is an error to match"
+  (assert-err (run (compile "(mod () (x \"boom\"))") ()) (:raise "boom"))
+  (assert-err (run (compile "(mod () (x 1 2))") ()) (:raise (1 2))))
+
+(test "other CLVM failures"
+  (assert-err (run '(5 (1 . 1)) ()) (:clvm _))
+  (assert-err (run '(16 (1 . 1) (1 . (1))) ()) (:clvm "InvalidOperatorArg: Requires Int Argument: +")))
+
+(test "cost"
+  (assert-eq (cost (compile "(mod (X) (* X X))") '(5)) (cost (compile "(mod (X) (* X X))") '(6)))
+  (assert (> (cost '(1 . 5) ()) 0)))
+
+(test "serialization"
+  (assert-eq (serialize '(1 . 2)) 0xff0102)
+  (assert-eq (deserialize 0xff0102) '(1 . 2)))
+
+(test "condition opcodes"
+  (assert-eq (list CREATE_COIN ASSERT_MY_AMOUNT AGG_SIG_ME RECEIVE_MESSAGE) '(51 73 50 67)))
+
+(test "coin IDs"
+  (let ((c (list (sha256 "parent") anyone-ph 1000)))
+    (assert-eq (coin-id c) (sha256 (sha256 "parent") anyone-ph 1000))
+    (assert-eq (coin-id (sha256 "parent") anyone-ph 1000) (coin-id c))))
+
+(test "a spend goes through the mempool and a block"
+  (let ((s (sim/new))
+        (coin (sim/mint s anyone-ph 1000))
+        (spends (list (spend coin anyone `((,CREATE_COIN ,anyone-ph 900))))))
+    (assert-eq (sim/push s spends) (ok "SUCCESS"))
+    (assert-eq (sim/push s spends) (ok "SUCCESS"))
+    (sim/farm s)
+    (assert (sim/spent? s coin))
+    (assert-eq (sim/coins s anyone-ph) (list (list (coin-id coin) anyone-ph 900)))
+    (assert-err (sim/push s spends) (:mempool "DOUBLE_SPEND"))))
+
+(test "the mempool's checks"
+  (let ((s (sim/new))
+        (coin (sim/mint s anyone-ph 1000)))
+    (assert-err (sim/push s (list (spend coin anyone `((,CREATE_COIN ,anyone-ph 1001)))))
+                (:mempool "MINTING_COIN"))
+    (assert-err (sim/push s (list (spend coin anyone `((,ASSERT_MY_AMOUNT 999)))))
+                (:mempool "ASSERT_MY_AMOUNT_FAILED"))
+    (assert-err (sim/push s (list (spend coin anyone `((,ASSERT_SECONDS_RELATIVE 600)))))
+                (:mempool "ASSERT_SECONDS_RELATIVE_FAILED"))
+    ; a height lock waits in the mempool, and goes through when it can
+    (assert-err (sim/push s (list (spend coin anyone `((,ASSERT_HEIGHT_RELATIVE 2)))))
+                (:pending "ASSERT_HEIGHT_RELATIVE_FAILED"))
+    (sim/farm s)
+    (assert (not (sim/spent? s coin)))
+    (sim/farm s)
+    (sim/farm s)
+    (assert (sim/spent? s coin))))
+
+(test "time and height"
+  (let ((s (sim/new))
+        (h (sim/height s))
+        (t (sim/time s)))
+    (sim/farm s 600)
+    (assert-eq (sim/height s) (+ h 1))
+    (assert (>= (sim/time s) (+ t 600)))))
+
+(test "the standard puzzle is signed with the key's synthetic key"
+  (let ((alice (secret-key "alice"))
+        (puzzle (standard-puzzle (public-key alice)))
+        (s (sim/new))
+        (coin (sim/mint s (tree-hash puzzle) 1xch))
+        (spends (list (spend coin puzzle (standard-solution `((,CREATE_COIN ,anyone-ph 1xch)))))))
+    (assert-err (sim/push s spends) (:sign _))
+    (assert-err (sim/push s spends (list (secret-key "bob"))) (:sign _))
+    (assert-eq (sim/push s spends (list alice)) (ok "SUCCESS"))))
+
+(test "keys are deterministic"
+  (assert-eq (public-key (secret-key 1)) (public-key (secret-key 1)))
+  (assert (not (= (public-key (secret-key 1)) (public-key (secret-key 2)))))
+  (assert-eq (strlen (public-key (secret-key 1))) 48)
+  (assert-eq (strlen (sign (secret-key 1) "msg")) 96))
