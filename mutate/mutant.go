@@ -6,8 +6,10 @@
 // of a puzzle:
 //
 //   - condition: a condition (list OP ...) becomes (list 1), a REMARK;
-//   - guard: a comparison (> a b), (>s a b) or (= a b) becomes 1, true;
+//   - guard: a comparison (> a b), (>s a b) or (= a b) becomes 1, true,
+//     as does any other check of an assert;
 //   - boundary: (> a b) becomes (> (+ a 1) b), which is a >= b;
+//   - arithmetic: (+ a b) becomes (- a b), and (- a b) becomes (+ a b);
 //   - raise: (x ...) becomes (), so what was refused passes;
 //   - constant: (defconstant NAME n) has n+1.
 //
@@ -32,8 +34,8 @@ type Mutant struct {
 	File string
 	// Line and Col are where the change is, from 1.
 	Line, Col int
-	// Op names the kind of change: condition, guard, boundary, raise or
-	// constant.
+	// Op names the kind of change: condition, guard, boundary,
+	// arithmetic, raise or constant.
 	Op string
 	// Original is the source text the change replaces, and Replacement
 	// what replaces it.
@@ -216,6 +218,19 @@ func Generate(file, src string) ([]Mutant, error) {
 				if h != "=" {
 					add(n, "boundary", fmt.Sprintf("(%s (+ %s 1) %s)", h, text(n.kids[1]), text(n.kids[2])))
 				}
+			}
+		case "assert":
+			// every check but the last item, the value; comparisons
+			// are mutated as such below
+			for _, k := range n.kids[1:max(len(n.kids)-1, 1)] {
+				if h := k.head(); h != ">" && h != ">s" && h != "=" {
+					add(k, "guard", "1")
+				}
+			}
+		case "+", "-":
+			if len(n.kids) == 3 {
+				other := map[string]string{"+": "-", "-": "+"}[h]
+				add(n, "arithmetic", fmt.Sprintf("(%s %s %s)", other, text(n.kids[1]), text(n.kids[2])))
 			}
 		case "x":
 			add(n, "raise", "()")

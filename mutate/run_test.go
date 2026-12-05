@@ -57,16 +57,16 @@ func TestRun(t *testing.T) {
 	}
 	text := out.String()
 	// the happy path alone checks the amount, but not the refusal
-	if sum.Killed != 1 || sum.Survived != 3 || sum.Unchanged != 1 || len(sum.Survivors) != 3 {
+	if sum.Killed != 2 || sum.Survived != 3 || sum.Unchanged != 1 || len(sum.Survivors) != 3 {
 		t.Errorf("summary %+v\n%s", sum, text)
 	}
 	for _, want := range []string{
-		"Mutating 1 puzzle: 5 mutants, each tested against 1 test\n",
+		"Mutating 1 puzzle: 6 mutants, each tested against 1 test\n",
 		"[KILLED]     puzzles/fee.clsp:2:20  constant  10 → 11  (1 test)\n",
 		"[SURVIVED]   puzzles/fee.clsp:4:7  guard  (> A FEE) → 1\n",
 		"[SURVIVED]   puzzles/fee.clsp:4:7  boundary  (> A FEE) → (> (+ A 1) FEE)\n",
 		"[SURVIVED]   puzzles/fee.clsp:6:7  raise  (x) → ()\n",
-		": 4 mutants tested, 1 killed, 3 survived; not tested: 1 compiled unchanged\n",
+		": 5 mutants tested, 2 killed, 3 survived; not tested: 1 compiled unchanged\n",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("output lacks %q:\n%s", want, text)
@@ -83,7 +83,7 @@ func TestRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sum.Killed != 4 || sum.Survived != 0 {
+	if sum.Killed != 5 || sum.Survived != 0 {
 		t.Errorf("summary %+v\n%s", sum, out.String())
 	}
 	for _, want := range []string{

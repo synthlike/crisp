@@ -17,6 +17,7 @@ func TestGenerate(t *testing.T) {
       (list (pay x (- A FEE)) (list REMARK "ok") (q . (x)))
       (x "too small")
   )
+  (assert (not (logand A 1)) (> A 2) A)
 )
 `
 	ms, err := Generate("puzzles/p.clsp", src)
@@ -35,7 +36,11 @@ func TestGenerate(t *testing.T) {
 		"puzzles/p.clsp:7:5  condition  (list CREATE_COIN x amount) → (list 1)",
 		"puzzles/p.clsp:8:7  guard  (> A FEE) → 1",
 		"puzzles/p.clsp:8:7  boundary  (> A FEE) → (> (+ A 1) FEE)",
+		"puzzles/p.clsp:9:20  arithmetic  (- A FEE) → (+ A FEE)",
 		`puzzles/p.clsp:10:7  raise  (x "too small") → ()`,
+		"puzzles/p.clsp:12:11  guard  (not (logand A 1)) → 1",
+		"puzzles/p.clsp:12:30  guard  (> A 2) → 1",
+		"puzzles/p.clsp:12:30  boundary  (> A 2) → (> (+ A 1) 2)",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("mutants:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))

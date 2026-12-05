@@ -97,7 +97,7 @@ func TestMutate(t *testing.T) {
 	}
 	t.Chdir("counter")
 	code, out, errOut := crisp("mutate", "-v")
-	if code != 0 || !strings.Contains(out, "2 mutants tested, 2 killed, 0 survived") || !strings.Contains(out, "    caught by test/counter.crisp: ") {
+	if code != 0 || !strings.Contains(out, "3 mutants tested, 3 killed, 0 survived") || !strings.Contains(out, "    caught by test/counter.crisp: ") {
 		t.Fatalf("mutate: %d\n%s%s", code, out, errOut)
 	}
 	weak := `(def counter (compile-file "puzzles/counter.clsp"))

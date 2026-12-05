@@ -112,8 +112,9 @@ would notice:
 | Kind | The change |
 | --- | --- |
 | `condition` | a condition `(list OP ...)` becomes `(list 1)`, a `REMARK` |
-| `guard` | a comparison `(> a b)`, `(>s a b)` or `(= a b)` becomes `1`, so it always passes |
+| `guard` | a comparison `(> a b)`, `(>s a b)` or `(= a b)` becomes `1`, so it always passes, as does any other check of an `assert` |
 | `boundary` | `(> a b)` becomes `(> (+ a 1) b)`, which is `a >= b` |
+| `arithmetic` | `(+ a b)` becomes `(- a b)`, and `(- a b)` becomes `(+ a b)` |
 | `raise` | `(x ...)` becomes `()`, so what was refused passes |
 | `constant` | `(defconstant NAME n)` has `n+1` |
 
@@ -122,15 +123,16 @@ above the fee, tested only on the happy path:
 
 ```
 $ crisp mutate
-Mutating 1 puzzle: 5 mutants, each tested against 1 test
+Mutating 1 puzzle: 6 mutants, each tested against 1 test
 
 [KILLED]     puzzles/fee.clsp:3:20  constant  10 → 11  (1 test)
 [SURVIVED]   puzzles/fee.clsp:4:7  guard  (> amount FEE) → 1
 [SURVIVED]   puzzles/fee.clsp:4:7  boundary  (> amount FEE) → (> (+ amount 1) FEE)
 [KILLED]     puzzles/fee.clsp:5:13  condition  (list CREATE_COIN 0xcafe (- amount FEE)) → (list 1)  (1 test)
+[KILLED]     puzzles/fee.clsp:5:38  arithmetic  (- amount FEE) → (+ amount FEE)  (1 test)
 [SURVIVED]   puzzles/fee.clsp:6:7  raise  (x) → ()
 
-Mutated 1 puzzle in 21ms: 5 mutants tested, 2 killed, 3 survived
+Mutated 1 puzzle in 28ms: 6 mutants tested, 3 killed, 3 survived
 ```
 
 No test tries an amount the puzzle should refuse. Two tests fix that:
