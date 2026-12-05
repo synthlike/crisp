@@ -190,7 +190,13 @@ values, conditions that take only booleans, and failures as `(ok ...)` and
 | result | `(ok v)`, `(err e)` | an outcome a test may expect |
 | function | `(fn (x) ...)`, `(def (f x) ...)` | |
 
-Atoms print as CLVM's tools print them unless written otherwise. When a
+Atoms print as they were written: `0xcafe` as hex, `51` as a number.
+Atoms out of CLVM, which carry no such hint, print as CLVM's tools print
+them (text if printable, else a number if short), except that numbers of
+up to 8 bytes, which hold any amount, print as numbers too, not only
+those of up to 2. A failed `assert-eq` prints the actual value the way
+the expected one is written, so an amount is a number on both sides.
+`int` and `hex` choose how an atom prints. When a
 value goes into CLVM, `#t` becomes `1`, `#f` becomes `()` and a keyword
 the atom of its name; a function or a simulator can't.
 

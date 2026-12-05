@@ -689,7 +689,7 @@ func (in *Interp) assertEqual(n *Node, env *Env) (Value, error) {
 	if Equal(actual, expected) {
 		return Bool(true), nil
 	}
-	return nil, in.errorf(n.Pos, "assertion failed: %s\n    actual:   %s\n    expected: %s", n.Src, Format(actual), Format(expected))
+	return nil, in.errorf(n.Pos, "assertion failed: %s\n    actual:   %s\n    expected: %s", n.Src, Format(Hinted(actual, expected)), Format(expected))
 }
 
 func (in *Interp) assertErr(n *Node, env *Env) (Value, error) {
