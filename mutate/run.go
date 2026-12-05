@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"github.com/synthlike/crisp/lang"
 	"github.com/synthlike/crisp/lib"
 	"github.com/synthlike/crisp/runner"
+	"github.com/synthlike/crisp/vendoring"
 )
 
 // Options say which puzzles to mutate, which tests to run against them,
@@ -24,10 +26,13 @@ type Options struct {
 	// Root is the project root.
 	Root string
 	// Puzzles are puzzle files and directories of them; none means the
-	// project's puzzles.
+	// project's puzzles, less those crisp add copied in, which are
+	// mutated only when named.
 	Puzzles []string
 	// Tests are test files and directories of them; none means the
-	// project's tests. Match, if not nil, selects tests by name.
+	// project's tests, less the one crisp add generates, whose hash
+	// checks would kill every mutant of a vendored puzzle. Match, if not
+	// nil, selects tests by name.
 	Tests []string
 	Match *regexp.Regexp
 	// Workers is how many mutants are tested at once; 0 means one per
@@ -92,7 +97,33 @@ var (
 func Run(opts Options) (Summary, error) {
 	start := time.Now()
 	var sum Summary
-	tests := runner.Options{Root: opts.Root, Paths: opts.Tests, Match: opts.Match, Out: io.Discard}
+	vendored, err := vendoring.Puzzles(opts.Root)
+	if err != nil {
+		return sum, err
+	}
+	testPaths := opts.Tests
+	generated, err := filepath.Abs(filepath.Join(opts.Root, filepath.FromSlash(vendoring.TestFile)))
+	if err != nil {
+		return sum, err
+	}
+	leftOutTest := false
+	if len(testPaths) == 0 {
+		all, err := runner.Files(opts.Root, nil)
+		if err != nil {
+			return sum, err
+		}
+		for _, f := range all {
+			if f == generated {
+				leftOutTest = true
+				continue
+			}
+			testPaths = append(testPaths, f)
+		}
+		if len(testPaths) == 0 {
+			return sum, runner.ErrNoTests
+		}
+	}
+	tests := runner.Options{Root: opts.Root, Paths: testPaths, Match: opts.Match, Out: io.Discard}
 	base, err := runner.Run(tests)
 	if err != nil {
 		return sum, err
@@ -104,6 +135,18 @@ func Run(opts Options) (Summary, error) {
 	files, err := build.Files(opts.Root, opts.Puzzles)
 	if err != nil {
 		return sum, err
+	}
+	leftOut := 0
+	if len(opts.Puzzles) == 0 {
+		files = slices.DeleteFunc(files, func(f string) bool {
+			if vendored[f] {
+				leftOut++
+			}
+			return vendored[f]
+		})
+	}
+	if len(files) == 0 && leftOut > 0 {
+		return sum, fmt.Errorf("%w: the project's %d %s came from crisp add; name the ones to mutate", build.ErrNoPuzzles, leftOut, plural(leftOut, "puzzle", "puzzles"))
 	}
 	if len(files) == 0 {
 		return sum, build.ErrNoPuzzles
@@ -135,6 +178,16 @@ func Run(opts Options) (Summary, error) {
 	sum.Puzzles = len(files)
 	if len(mutants) == 0 {
 		return sum, ErrNoMutants
+	}
+	if leftOut > 0 || leftOutTest {
+		var parts []string
+		if leftOut > 0 {
+			parts = append(parts, fmt.Sprintf("%d %s", leftOut, plural(leftOut, "puzzle", "puzzles")))
+		}
+		if leftOutTest {
+			parts = append(parts, vendoring.TestFile)
+		}
+		fmt.Fprintf(opts.Out, "Leaving out what crisp add vendored: %s (name them to include them)\n", strings.Join(parts, " and "))
 	}
 	fmt.Fprintf(opts.Out, "Mutating %d %s: %d mutants, each tested against %d %s\n\n",
 		len(files), plural(len(files), "puzzle", "puzzles"), len(mutants), base.Passed, plural(base.Passed, "test", "tests"))

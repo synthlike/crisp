@@ -38,7 +38,7 @@ A test's cost is the CLVM cost of the puzzles it runs, plus the full cost
 | `crisp add -from <folder\|url[@commit]> [-dir d] <puzzle...>` | Copy puzzles from another project, such as chia_puzzles, with the include files they need, check each compiles to the program the source keeps, and record them in `crisp.toml` ([Chia's puzzles](#chias-puzzles)) |
 | `crisp build [path...]` | Compile the puzzles in `puzzles/`, or the `.clsp` files and directories given, to `out/`. It exits 1 if a puzzle fails to compile |
 | `crisp test [-match re] [-v] [path...]` | Run the tests in `test/`, or in the files and directories given. `-match` selects tests by name; `-v` shows what passing tests print, as failing tests always do. It exits 1 if a test fails |
-| `crisp mutate [-test path] [-match re] [-j n] [-v] [puzzle...]` | Change the puzzles in `puzzles/`, or those given, in small ways, run the tests against each change, and report the changes no test notices ([Mutation testing](#mutation-testing)). It exits 1 if one survives |
+| `crisp mutate [-test path] [-match re] [-j n] [-v] [puzzle...]` | Change the puzzles in `puzzles/` (less those `crisp add` copied in), or those given, in small ways, run the tests against each change, and report the changes no test notices ([Mutation testing](#mutation-testing)). It exits 1 if one survives |
 | `crisp eval <code>` | Evaluate crisp and print the value |
 
 `crisp.toml` marks the project root, and `crisp build` and `crisp test`
@@ -220,8 +220,13 @@ comment would skip its boundary mutant too, which a test can catch.
 
 Every mutant runs the whole suite, so mutating a large project takes a
 while. Name the puzzles you're working on (`crisp mutate
-puzzles/fee.clsp`), and leave out vendored ones such as chia's
-singleton, whose tests aren't yours.
+puzzles/fee.clsp`).
+
+Puzzles `crisp add` copied in are left out unless named, and so is
+`test/vendored.crisp`, even when they are: its hash checks fail for any
+change to a vendored puzzle, so they would kill every mutant and say
+nothing about the other tests. To mutate chia's NFT layers against your
+tests, name them: `crisp mutate puzzles/chia/nft_state_layer.clsp`.
 
 ## The language
 

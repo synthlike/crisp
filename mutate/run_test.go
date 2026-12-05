@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/synthlike/crisp/build"
 	"github.com/synthlike/crisp/runner"
 )
 
@@ -137,5 +138,53 @@ func TestInvalidMutant(t *testing.T) {
 	r, err := test(Options{Root: root}, runner.Options{Root: root, Out: io.Discard}, root, Mutant{File: "puzzles/fee.clsp", Source: "(mod (A) (+ A"}, nil)
 	if err != nil || r.Status != Invalid || r.Err == nil {
 		t.Errorf("result %+v, error %v", r, err)
+	}
+}
+
+// Puzzles crisp add copied in are left out unless named, and so is the
+// test it generates, whose hash checks would kill every mutant.
+func TestRunLeavesOutVendored(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, map[string]string{
+		"crisp.toml":            "[project]\n\n[[vendor]]\nsource = \"/src\"\nfiles = [\n  { path = \"puzzles/chia/fee.clsp\", from = \"fee.clsp\", tree_hash = \"00\" },\n]\n",
+		"puzzles/chia/fee.clsp": fee,
+		"puzzles/fee.clsp":      fee,
+		"test/happy.crisp":      happyTest,
+		// stands in for the hash checks: fails for any change to either
+		"test/vendored.crisp": `
+(test "unchanged" (assert-eq (compile-file "puzzles/chia/fee.clsp") (compile-file "puzzles/fee.clsp")))`,
+	})
+	var out bytes.Buffer
+	sum, err := Run(Options{Root: root, Out: &out})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum.Puzzles != 1 || sum.Survived != 3 {
+		t.Errorf("summary %+v\n%s", sum, out.String())
+	}
+	if want := "Leaving out what crisp add vendored: 1 puzzle and test/vendored.crisp (name them to include them)\n"; !strings.Contains(out.String(), want) {
+		t.Errorf("output lacks %q:\n%s", want, out.String())
+	}
+
+	// named, the vendored puzzle is mutated, still without the generated
+	// test: no other test uses it, so every mutant survives
+	out.Reset()
+	sum, err = Run(Options{Root: root, Out: &out, Puzzles: []string{filepath.Join(root, "puzzles/chia")}})
+	if err != nil || sum.Puzzles != 1 || sum.Survived != 5 || !strings.Contains(out.String(), "puzzles/chia/fee.clsp") {
+		t.Errorf("named: %+v, %v\n%s", sum, err, out.String())
+	}
+
+	// with -test naming it, the generated test runs, and kills them all
+	sum, err = Run(Options{Root: root, Out: io.Discard, Tests: []string{filepath.Join(root, "test")}})
+	if err != nil || sum.Survived != 0 {
+		t.Errorf("with the generated test: %+v, %v", sum, err)
+	}
+
+	// a project whose puzzles are all vendored says so
+	os.Remove(filepath.Join(root, "puzzles/fee.clsp"))
+	write(t, root, map[string]string{"test/happy.crisp": `(test "t" (assert (= 1 1)))`})
+	_, err = Run(Options{Root: root, Out: io.Discard})
+	if !errors.Is(err, build.ErrNoPuzzles) || !strings.Contains(err.Error(), "came from crisp add") {
+		t.Errorf("all vendored: %v", err)
 	}
 }

@@ -210,9 +210,6 @@ func mutateCmd(args []string, stdout, stderr io.Writer) int {
 	case errors.Is(err, runner.ErrNoTests):
 		fmt.Fprintln(stderr, "crisp: no tests found")
 		return 1
-	case errors.Is(err, build.ErrNoPuzzles):
-		fmt.Fprintln(stderr, "crisp: no puzzles found")
-		return 1
 	case err != nil:
 		fmt.Fprintf(stderr, "crisp: %v\n", err)
 		return 1
