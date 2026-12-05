@@ -320,7 +320,7 @@ atom functions have CLVM's operator names.
 | Coins | a coin is `(parent-id puzzle-hash amount)`; `coin/id`, `coin/spend` (a spend: `(coin puzzle solution)`) |
 | BLS | `bls/secret-key` (a test key from a seed), `bls/public-key`, `bls/sign`, `bls/aggregate` (signatures into one) |
 | Standard wallet | `standard/puzzle` (the standard wallet puzzle of a public key), `standard/solution` (a solution that outputs the conditions given) |
-| Simulator | `sim/new`, `sim/mint`, `sim/push`, `sim/sign`, `sim/push-signed`, `sim/farm` (optionally after some seconds), `sim/coins` (unspent, by puzzle hash), `sim/spent?`, `sim/height`, `sim/time` |
+| Simulator | `sim/new`, `sim/mint`, `sim/push`, `sim/sign`, `sim/push-signed`, `sim/farm` (optionally after some seconds), `sim/coins` (unspent, by puzzle hash), `sim/spent?`, `sim/puzzle-and-solution` (a coin's spend, read back from a block, or `()`), `sim/height`, `sim/time` |
 
 `(sim/push s spends [keys])` signs what the spends' `AGG_SIG_*`
 conditions require with the keys and their synthetic keys, then gives

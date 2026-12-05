@@ -291,6 +291,29 @@ func installSim(in *lang.Interp) {
 		}
 		return lang.Bool(r.Spent), nil
 	})
+	in.Builtin("sim/puzzle-and-solution sim coin", func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
+		s, err := simArg(args)
+		if err != nil {
+			return nil, err
+		}
+		c, err := Coin(args[1])
+		if err != nil {
+			return nil, lang.ArgErr(1, err)
+		}
+		cs, ok := s.PuzzleAndSolution(c.ID())
+		if !ok {
+			return lang.Nil, nil
+		}
+		puzzle, err := FromProgram(cs.PuzzleReveal)
+		if err != nil {
+			return nil, err
+		}
+		solution, err := FromProgram(cs.Solution)
+		if err != nil {
+			return nil, err
+		}
+		return lang.List(CoinValue(cs.Coin), puzzle, solution), nil
+	})
 	in.Builtin("sim/height sim", func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
 		s, err := simArg(args)
 		if err != nil {

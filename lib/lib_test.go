@@ -132,3 +132,21 @@ func TestRaiseCost(t *testing.T) {
 		t.Error("a raising run counted no cost")
 	}
 }
+
+// TestPuzzleAndSolution checks that a farmed spend can be read back, as
+// a node's get_puzzle_and_solution does, and an unspent coin gives ().
+func TestPuzzleAndSolution(t *testing.T) {
+	in := newInterp(t)
+	if _, err := in.Load("t.crisp", `
+(def anyone 1)
+(def s (sim/new))
+(def coin (sim/mint s (tree-hash anyone) 1000))
+(assert-eq (sim/puzzle-and-solution s coin) ())
+(def spend (coin/spend coin anyone (list (list 51 (tree-hash anyone) 1000) '(1 "a secret"))))
+(assert-eq (sim/push s (list spend)) (ok "SUCCESS"))
+(assert-eq (sim/puzzle-and-solution s coin) ())   ; in the mempool, not a block
+(sim/farm s)
+(assert-eq (sim/puzzle-and-solution s coin) spend)`); err != nil {
+		t.Fatal(err)
+	}
+}
