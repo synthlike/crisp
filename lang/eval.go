@@ -36,13 +36,14 @@ func (f *Func) Signature() string {
 }
 
 // ArgName is the name of a builtin's argument i, from 0, without
-// brackets: the rest parameter's name for any argument past the last.
+// brackets or dots: the rest parameter's name for any argument past the
+// last.
 func (f *Func) ArgName(i int) string {
 	if len(f.Args) == 0 {
 		return ""
 	}
 	i = min(i, len(f.Args)-1)
-	return strings.Trim(f.Args[i], "[]")
+	return strings.TrimSuffix(strings.Trim(f.Args[i], "[]"), "...")
 }
 
 // Env holds names and their values. Values are immutable; an Env is
@@ -411,7 +412,20 @@ func (in *Interp) Apply(f *Func, args []Value) (Value, error) {
 		if len(args) < f.Min || f.Max >= 0 && len(args) > f.Max {
 			return nil, in.errorf(in.pos, "%s takes %s, not %d: %s", f.Name, arity(f.Min, f.Max), len(args), f.Signature())
 		}
-		return f.Builtin(in, args)
+		v, err := f.Builtin(in, args)
+		if ae, ok := err.(*ArgError); ok {
+			// named here, not by the caller: a builtin such as map may be
+			// what called f
+			where := fmt.Sprintf("argument %d", ae.Arg+1)
+			if name := f.ArgName(ae.Arg); name != "" {
+				where += ", " + name
+			}
+			if ae.Item > 0 {
+				where += fmt.Sprintf(", item %d", ae.Item)
+			}
+			return nil, in.errorf(in.pos, "%s: %s: %v", f.Name, where, ae.Err)
+		}
+		return v, err
 	}
 	env := NewEnv(f.Env)
 	ok, err := in.match(f.Params, List(args...), env, env)

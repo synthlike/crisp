@@ -66,10 +66,31 @@ func uint64Of(v lang.Value, what string) (uint64, error) {
 	return n.Uint64(), nil
 }
 
+// bytes32Arg is args[i] as 32 bytes.
+func bytes32Arg(args []lang.Value, i int) (chia.Bytes32, error) {
+	a, ok := args[i].(lang.Atom)
+	if !ok || len(a.Bytes) != 32 {
+		return chia.Bytes32{}, lang.ArgErr(i, fmt.Errorf("%s is not 32 bytes", lang.Format(args[i])))
+	}
+	return chia.Bytes32(a.Bytes), nil
+}
+
+// uint64Arg is args[i] as a number from 0 to 2^64-1, as amounts are.
+func uint64Arg(args []lang.Value, i int) (uint64, error) {
+	n, err := lang.IntArg(args, i)
+	if err != nil {
+		return 0, err
+	}
+	if n.Sign() < 0 || !n.IsUint64() {
+		return 0, lang.ArgErr(i, fmt.Errorf("%s is outside 0 to 2^64-1", n))
+	}
+	return n.Uint64(), nil
+}
+
 func secretKeyArg(args []lang.Value, i int) (bls.SecretKey, error) {
 	sk, ok := args[i].(SecretKey)
 	if !ok {
-		return bls.SecretKey{}, fmt.Errorf("argument %d is %s, not a secret key", i+1, lang.Format(args[i]))
+		return bls.SecretKey{}, lang.ArgErr(i, fmt.Errorf("%s is not a secret key", lang.Format(args[i])))
 	}
 	return sk.Key, nil
 }
@@ -81,7 +102,7 @@ func signatureArg(args []lang.Value, i int) (bls.Signature, error) {
 	}
 	sig, err := bls.SignatureFromBytes(a.Bytes)
 	if err != nil {
-		return bls.Signature{}, fmt.Errorf("argument %d is not a signature: %w", i+1, err)
+		return bls.Signature{}, lang.ArgErr(i, fmt.Errorf("not a signature: %w", err))
 	}
 	return sig, nil
 }
@@ -93,7 +114,7 @@ func publicKeyArg(args []lang.Value, i int) (bls.PublicKey, error) {
 	}
 	pk, err := bls.PublicKeyFromBytes(a.Bytes)
 	if err != nil {
-		return bls.PublicKey{}, fmt.Errorf("argument %d is not a public key: %w", i+1, err)
+		return bls.PublicKey{}, lang.ArgErr(i, fmt.Errorf("not a public key: %w", err))
 	}
 	return pk, nil
 }
@@ -123,6 +144,9 @@ func installChia(in *lang.Interp) {
 			return nil, fmt.Errorf("coin-id takes a coin, or its parent ID, puzzle hash and amount")
 		}
 		c, err := Coin(v)
+		if err != nil && len(args) == 1 {
+			err = lang.ArgErr(0, err)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -177,8 +201,8 @@ func installChia(in *lang.Interp) {
 		return FromProgram(standard.New(pk).Puzzle())
 	})
 	in.Builtin("standard-solution conditions", func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
-		if _, ok := lang.Items(args[0]); !ok {
-			return nil, fmt.Errorf("%s is not a list of conditions", lang.Format(args[0]))
+		if _, err := lang.ListArg(args, 0); err != nil {
+			return nil, err
 		}
 		// (() (q . conditions) ()): the delegated puzzle returns them
 		return lang.List(lang.Nil, &lang.Pair{First: lang.Atom{Bytes: []byte{1}}, Rest: args[0]}, lang.Nil), nil

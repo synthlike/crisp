@@ -224,6 +224,13 @@ A body evaluates its forms in order and gives the last one's value. An
 `(err ...)` from any other form is a fault, so a failing push or run
 isn't ignored by accident.
 
+A function given the wrong thing is a fault that names the argument,
+and the item of a list:
+
+```
+test/vault.crisp:3:1: sim/push: argument 2, spends, item 1: its coin: 0x18c6... is not a coin: (parent-id puzzle-hash amount)
+```
+
 Patterns, in `match`, `let`, parameters and `assert-err`:
 
 | Pattern | Matches |

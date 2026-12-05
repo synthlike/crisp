@@ -171,10 +171,11 @@ func TestFaults(t *testing.T) {
 		{`(1 2)`, `1 is an atom 1, not a function`},
 		{`(if 1 2 3)`, `if needs #t or #f, and 1 is 1: compare it with = or test it with nil?`},
 		{`(if (nil? ()) 2)`, `if takes a condition, a then and an else`},
-		{`(+ 1 #t)`, `t.crisp:1:1: +: argument 2 is a bool #t, not an atom`},
+		{`(+ 1 #t)`, `t.crisp:1:1: +: argument 2, numbers: #t is a bool, not an atom`},
+		{`(map first '(1))`, `first: argument 1, pair: 1 is not a pair`},
 		{`(/ 1 0)`, `division by zero`},
 		{`(first ())`, `() is not a pair`},
-		{`(nth '(1) 1)`, `index 1 is outside the list, of 1 elements`},
+		{`(nth '(1) 1)`, `nth: argument 2, index: 1 is outside the list, of 1 elements`},
 		{`(cons 1)`, `cons takes 2 arguments, not 1: (cons first rest)`},
 		{`(substr "abc")`, `substr takes 2 to 3 arguments, not 1: (substr atom start [end])`},
 		{`(-)`, `- takes at least 1 argument, not 0: (- number numbers...)`},
@@ -356,7 +357,7 @@ func TestSignatures(t *testing.T) {
 		}
 	}
 	f := &Func{Name: "f", Args: []string{"a", "[b]", "xs..."}}
-	if got := []string{f.ArgName(0), f.ArgName(1), f.ArgName(5)}; strings.Join(got, ",") != "a,b,xs..." {
+	if got := []string{f.ArgName(0), f.ArgName(1), f.ArgName(5)}; strings.Join(got, ",") != "a,b,xs" {
 		t.Errorf("names %v", got)
 	}
 }

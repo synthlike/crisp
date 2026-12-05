@@ -7,12 +7,53 @@ import (
 	"strings"
 )
 
-// AtomArg is args[i] as an atom, or an error naming the function's
-// argument.
+// ArgError is a builtin's error about its argument Arg, from 0, or about
+// item Item of it, from 1, if Item isn't 0. The interpreter names the
+// argument from the builtin's signature:
+//
+//	sim/push: argument 2, spends, item 1: 0x18c6... is not a coin
+type ArgError struct {
+	Arg, Item int
+	Err       error
+}
+
+func (e *ArgError) Error() string {
+	s := fmt.Sprintf("argument %d", e.Arg+1)
+	if e.Item > 0 {
+		s += fmt.Sprintf(", item %d", e.Item)
+	}
+	return s + ": " + e.Err.Error()
+}
+
+func (e *ArgError) Unwrap() error { return e.Err }
+
+// ArgErr is err as an error about argument i, from 0. nil stays nil, and
+// an ArgError is kept as it is.
+func ArgErr(i int, err error) error {
+	if _, ok := err.(*ArgError); ok || err == nil {
+		return err
+	}
+	return &ArgError{Arg: i, Err: err}
+}
+
+// ItemErr is err as an error about item j, from 0, of argument i. The
+// item's own ArgError, from taking the list's items as arguments, gives
+// its error.
+func ItemErr(i, j int, err error) error {
+	if err == nil {
+		return nil
+	}
+	if ae, ok := err.(*ArgError); ok {
+		err = ae.Err
+	}
+	return &ArgError{Arg: i, Item: j + 1, Err: err}
+}
+
+// AtomArg is args[i] as an atom, or an ArgError.
 func AtomArg(args []Value, i int) (Atom, error) {
 	a, ok := args[i].(Atom)
 	if !ok {
-		return Atom{}, fmt.Errorf("argument %d is %s %s %s, not an atom", i+1, article(TypeName(args[i])), TypeName(args[i]), Format(args[i]))
+		return Atom{}, ArgErr(i, fmt.Errorf("%s is %s %s, not an atom", Format(args[i]), article(TypeName(args[i])), TypeName(args[i])))
 	}
 	return a, nil
 }
@@ -30,7 +71,7 @@ func IntArg(args []Value, i int) (*big.Int, error) {
 func ListArg(args []Value, i int) ([]Value, error) {
 	items, ok := Items(args[i])
 	if !ok {
-		return nil, fmt.Errorf("argument %d is %s, not a list", i+1, Format(args[i]))
+		return nil, ArgErr(i, fmt.Errorf("%s is not a list", Format(args[i])))
 	}
 	return items, nil
 }
@@ -39,7 +80,7 @@ func ListArg(args []Value, i int) ([]Value, error) {
 func FuncArg(args []Value, i int) (*Func, error) {
 	f, ok := args[i].(*Func)
 	if !ok {
-		return nil, fmt.Errorf("argument %d is %s, not a function", i+1, Format(args[i]))
+		return nil, ArgErr(i, fmt.Errorf("%s is not a function", Format(args[i])))
 	}
 	return f, nil
 }
@@ -47,7 +88,7 @@ func FuncArg(args []Value, i int) (*Func, error) {
 func boolArg(args []Value, i int) (Bool, error) {
 	b, ok := args[i].(Bool)
 	if !ok {
-		return false, fmt.Errorf("argument %d is %s, not #t or #f", i+1, Format(args[i]))
+		return false, ArgErr(i, fmt.Errorf("%s is not #t or #f", Format(args[i])))
 	}
 	return b, nil
 }
@@ -164,7 +205,7 @@ func installCore(in *Interp) {
 				return 0, err
 			}
 			if !n.IsInt64() || n.Int64() < 0 || n.Int64() > int64(len(a.Bytes)) {
-				return 0, fmt.Errorf("%s is outside the atom, of %d bytes", n, len(a.Bytes))
+				return 0, ArgErr(i, fmt.Errorf("%s is outside the atom, of %d bytes", n, len(a.Bytes)))
 			}
 			return int(n.Int64()), nil
 		}
@@ -209,7 +250,7 @@ func installCore(in *Interp) {
 	pairArg := func(args []Value) (*Pair, error) {
 		p, ok := args[0].(*Pair)
 		if !ok {
-			return nil, fmt.Errorf("%s is not a pair", Format(args[0]))
+			return nil, ArgErr(0, fmt.Errorf("%s is not a pair", Format(args[0])))
 		}
 		return p, nil
 	}
@@ -250,7 +291,7 @@ func installCore(in *Interp) {
 			return nil, err
 		}
 		if !n.IsInt64() || n.Int64() < 0 || n.Int64() >= int64(len(items)) {
-			return nil, fmt.Errorf("index %s is outside the list, of %d elements", n, len(items))
+			return nil, ArgErr(1, fmt.Errorf("%s is outside the list, of %d elements", n, len(items)))
 		}
 		return items[n.Int64()], nil
 	})
@@ -359,7 +400,7 @@ func installCore(in *Interp) {
 				return nil, err
 			}
 			if !n.IsInt64() || n.Int64() < -1_000_000 || n.Int64() > 1_000_000 {
-				return nil, fmt.Errorf("%s is too large for a range", n)
+				return nil, ArgErr(i, fmt.Errorf("%s is too large for a range", n))
 			}
 			bounds[i] = n.Int64()
 		}
@@ -397,7 +438,7 @@ func installCore(in *Interp) {
 	resultArg := func(args []Value) (*Result, error) {
 		r, ok := args[0].(*Result)
 		if !ok {
-			return nil, fmt.Errorf("%s is not (ok ...) or (err ...)", Format(args[0]))
+			return nil, ArgErr(0, fmt.Errorf("%s is not (ok ...) or (err ...)", Format(args[0])))
 		}
 		return r, nil
 	}

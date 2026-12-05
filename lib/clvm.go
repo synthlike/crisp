@@ -324,9 +324,9 @@ func installCLVM(in *lang.Interp) {
 		return FromNode(a, n), nil
 	})
 	in.Builtin("curry program arguments...", func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
-		for _, v := range args {
+		for i, v := range args {
 			if _, err := Data(v); err != nil {
-				return nil, err
+				return nil, lang.ArgErr(i, err)
 			}
 		}
 		return Curry(args[0], args[1:]...), nil
@@ -340,7 +340,7 @@ func installCLVM(in *lang.Interp) {
 	})
 	in.Builtin("tree-hash value", func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
 		h, err := TreeHash(args[0])
-		return lang.Bytes(h[:]), err
+		return lang.Bytes(h[:]), lang.ArgErr(0, err)
 	})
 	in.Builtin("sha256 atoms...", func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
 		h := sha256.New()

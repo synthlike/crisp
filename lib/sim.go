@@ -25,7 +25,7 @@ func (Sim) TypeName() string { return "sim" }
 func simArg(args []lang.Value) (*sim.Sim, error) {
 	s, ok := args[0].(Sim)
 	if !ok {
-		return nil, fmt.Errorf("argument 1 is %s, not a sim", lang.Format(args[0]))
+		return nil, lang.ArgErr(0, fmt.Errorf("%s is not a sim", lang.Format(args[0])))
 	}
 	return s.S, nil
 }
@@ -38,7 +38,7 @@ func CoinSpend(v lang.Value) (chia.CoinSpend, error) {
 	}
 	c, err := Coin(items[0])
 	if err != nil {
-		return chia.CoinSpend{}, err
+		return chia.CoinSpend{}, fmt.Errorf("its coin: %w", err)
 	}
 	puzzle, err := Program(items[1])
 	if err != nil {
@@ -135,10 +135,10 @@ func spendsArg(args []lang.Value, i int) ([]chia.CoinSpend, error) {
 		return nil, err
 	}
 	var spends []chia.CoinSpend
-	for _, v := range items {
+	for j, v := range items {
 		cs, err := CoinSpend(v)
 		if err != nil {
-			return nil, err
+			return nil, lang.ItemErr(i, j, err)
 		}
 		spends = append(spends, cs)
 	}
@@ -155,7 +155,7 @@ func keysArg(args []lang.Value, i int) ([]bls.SecretKey, error) {
 	for j := range ks {
 		sk, err := secretKeyArg(ks, j)
 		if err != nil {
-			return nil, fmt.Errorf("the keys: %w", err)
+			return nil, lang.ItemErr(i, j, err)
 		}
 		keys = append(keys, sk)
 	}
@@ -171,11 +171,11 @@ func installSim(in *lang.Interp) {
 		if err != nil {
 			return nil, err
 		}
-		ph, err := bytes32(args[1], "the puzzle hash")
+		ph, err := bytes32Arg(args, 1)
 		if err != nil {
 			return nil, err
 		}
-		amount, err := uint64Of(args[2], "the amount")
+		amount, err := uint64Arg(args, 2)
 		if err != nil {
 			return nil, err
 		}
@@ -183,11 +183,11 @@ func installSim(in *lang.Interp) {
 	})
 	in.Builtin("spend coin puzzle solution", func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
 		if _, err := Coin(args[0]); err != nil {
-			return nil, err
+			return nil, lang.ArgErr(0, err)
 		}
-		for _, v := range args[1:] {
-			if _, err := Data(v); err != nil {
-				return nil, err
+		for i := 1; i < len(args); i++ {
+			if _, err := Data(args[i]); err != nil {
+				return nil, lang.ArgErr(i, err)
 			}
 		}
 		return lang.List(args...), nil
@@ -251,7 +251,7 @@ func installSim(in *lang.Interp) {
 		}
 		var b sim.Block
 		if len(args) == 2 {
-			seconds, err := uint64Of(args[1], "the seconds")
+			seconds, err := uint64Arg(args, 1)
 			if err != nil {
 				return nil, err
 			}
@@ -266,7 +266,7 @@ func installSim(in *lang.Interp) {
 		if err != nil {
 			return nil, err
 		}
-		ph, err := bytes32(args[1], "the puzzle hash")
+		ph, err := bytes32Arg(args, 1)
 		if err != nil {
 			return nil, err
 		}
@@ -283,7 +283,7 @@ func installSim(in *lang.Interp) {
 		}
 		c, err := Coin(args[1])
 		if err != nil {
-			return nil, err
+			return nil, lang.ArgErr(1, err)
 		}
 		r, ok := s.CoinRecord(c.ID())
 		if !ok {
