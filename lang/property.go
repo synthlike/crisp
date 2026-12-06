@@ -54,21 +54,41 @@ func plural(n int, one, many string) string {
 }
 
 func (in *Interp) declareProperty(f *Node) error {
-	if len(f.Items) < 4 || f.Items[2].Kind != NodeList || f.Items[2].Tail != nil || len(f.Items[2].Items) == 0 {
-		return in.errorf(f.Pos, `a property test needs a name, bindings and a body: (test-property "name" ((pattern generator) ...) body...)`)
+	items := f.Items
+	runs := 0
+	// (test-property "name" :runs n (bindings...) body...)
+	if len(items) > 2 && items[2].Kind == NodeLiteral {
+		if k, ok := items[2].Lit.(Keyword); ok {
+			if k != "runs" {
+				return in.errorf(items[2].Pos, "a property test takes one option, :runs n, not :%s", k)
+			}
+			var n Atom
+			if len(items) > 3 && items[3].Kind == NodeLiteral {
+				n, ok = items[3].Lit.(Atom)
+			}
+			if !ok || n.Hint == HintString || n.Number().Sign() <= 0 || !n.Number().IsInt64() {
+				return in.errorf(items[2].Pos, ":runs takes a number of runs, more than 0")
+			}
+			runs = int(n.Number().Int64())
+			items = append([]*Node{items[0], items[1]}, items[4:]...)
+		}
+	}
+	if len(items) < 4 || items[2].Kind != NodeList || items[2].Tail != nil || len(items[2].Items) == 0 {
+		return in.errorf(f.Pos, `a property test needs a name, bindings and a body: (test-property "name" [:runs n] ((pattern generator) ...) body...)`)
 	}
 	var binds []Binding
-	for _, b := range f.Items[2].Items {
+	for _, b := range items[2].Items {
 		if b.Kind != NodeList || len(b.Items) != 2 || b.Tail != nil {
 			return in.errorf(b.Pos, "a property test's binding is (pattern generator)")
 		}
 		binds = append(binds, Binding{Pattern: b.Items[0], Gen: b.Items[1]})
 	}
-	short := &Node{Kind: f.Kind, Pos: f.Pos, Src: f.Src, Items: append([]*Node{f.Items[0], f.Items[1]}, f.Items[3:]...)}
+	short := &Node{Kind: f.Kind, Pos: f.Pos, Src: f.Src, Items: append([]*Node{items[0], items[1]}, items[3:]...)}
 	if err := in.declareTest(short); err != nil {
 		return err
 	}
-	in.Tests[len(in.Tests)-1].Bindings = binds
+	t := in.Tests[len(in.Tests)-1]
+	t.Bindings, t.Runs = binds, runs
 	return nil
 }
 

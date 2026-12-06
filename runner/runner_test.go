@@ -181,6 +181,18 @@ func TestProperties(t *testing.T) {
 			t.Errorf("output lacks %q:\n%s", want, text)
 		}
 	}
+	// :runs, unless -runs overrides it
+	write(t, root, map[string]string{"test/q.crisp": `(test-property "few" :runs 3 ((x (gen/int 0 9))) #t)`})
+	out.Reset()
+	Run(Options{Root: root, Out: &out, Paths: []string{filepath.Join(root, "test/q.crisp")}})
+	if !strings.Contains(out.String(), "[PASS] few (runs: 3,") {
+		t.Errorf(":runs ignored:\n%s", out.String())
+	}
+	out.Reset()
+	Run(Options{Root: root, Out: &out, Runs: 5, Paths: []string{filepath.Join(root, "test/q.crisp")}})
+	if !strings.Contains(out.String(), "[PASS] few (runs: 5,") {
+		t.Errorf("-runs didn't override :runs:\n%s", out.String())
+	}
 	// no seed: a random one, reported
 	if sum, _ := Run(Options{Root: root, Out: &out}); sum.Seed == 0 {
 		t.Error("no seed chosen")

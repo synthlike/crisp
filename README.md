@@ -227,7 +227,11 @@ shrinks to fewer actions first.
 Each run of `crisp test` draws from a random seed, and each test from
 that seed, its file and its name, so `-seed` reruns every property test
 as it ran, and adding a test doesn't change what the others draw.
-`-runs` sets how many times each runs. A passing property test is
+A test that is slow to run, as one that drives a simulator through a
+history, can ask for fewer runs: `(test-property "name" :runs 20
+(bindings...) body...)`. `-runs` sets how many times every property test
+runs, overriding `:runs`, for a quick check or a long search. A passing
+property test is
 evidence, not proof: the inputs it didn't draw may still break the rule.
 
 ## Mutation testing
@@ -347,7 +351,7 @@ data around values: `` `((,CREATE_COIN ,ph ,amount) ,@more) ``.
 | --- | --- |
 | `(def name value)`, `(def (name params...) body...)` | a global name or function, at the top level of a file |
 | `(test "name" body...)` | a test, at the top level |
-| `(test-property "name" ((pattern generator) ...) body...)` | a [property test](#property-tests), at the top level |
+| `(test-property "name" [:runs n] ((pattern generator) ...) body...)` | a [property test](#property-tests), at the top level |
 | `(use "path")` | the definitions of the file at path, from the project root, at the top level |
 | `(fn (params...) body...)` | a function; `(fn (a . rest) ...)` takes the rest as a list, `(fn args ...)` all of them |
 | `(let ((pattern value) ...) body...)` | names, bound in order |

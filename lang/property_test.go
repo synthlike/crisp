@@ -145,3 +145,23 @@ func TestIntGenEdges(t *testing.T) {
 		}
 	}
 }
+
+func TestPropertyRuns(t *testing.T) {
+	in := New()
+	if _, err := in.Load("p.crisp", `(test-property "p" :runs 7 ((x (gen/int 0 9))) (print x) #t)`); err != nil {
+		t.Fatal(err)
+	}
+	if tc := in.Tests[0]; tc.Runs != 7 || len(tc.Bindings) != 1 || len(tc.Body) != 2 {
+		t.Errorf("test %+v", tc)
+	}
+	for _, src := range []string{
+		`(test-property "p" :runs 0 ((x (gen/int 0 9))) #t)`,
+		`(test-property "p" :runs "x" ((x (gen/int 0 9))) #t)`,
+		`(test-property "p" :seed 3 ((x (gen/int 0 9))) #t)`,
+		`(test-property "p" :runs 3)`,
+	} {
+		if _, err := New().Load("p.crisp", src); err == nil {
+			t.Errorf("%s: no error", src)
+		}
+	}
+}

@@ -78,6 +78,9 @@ type Test struct {
 	// Bindings are a property test's: its body runs with values they
 	// draw (see RunProperty).
 	Bindings []Binding
+	// Runs is how many times a property test asks to run, with :runs;
+	// 0 if it doesn't say.
+	Runs int
 }
 
 // Property reports whether t is a property test.

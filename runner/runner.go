@@ -40,7 +40,8 @@ type Options struct {
 	// from Seed and its file and name, so that one seed reruns them all.
 	// 0 means a random seed, which Summary.Seed gives.
 	Seed uint64
-	// Runs is how many times each property test runs; 0 means
+	// Runs, if more than 0, is how many times every property test runs.
+	// Otherwise each runs as many times as its :runs says, or
 	// DefaultRuns.
 	Runs int
 }
@@ -109,9 +110,6 @@ func Run(opts Options) (Summary, error) {
 	start := time.Now()
 	if opts.Seed == 0 {
 		opts.Seed = NewSeed()
-	}
-	if opts.Runs <= 0 {
-		opts.Runs = DefaultRuns
 	}
 	sum := Summary{Seed: opts.Seed}
 	for _, f := range files {
@@ -203,7 +201,7 @@ func runFile(opts Options, path string, sum *Summary) (ran bool, err error) {
 		if t.Property() {
 			sum.Properties++
 			var stats lang.PropertyStats
-			stats, err = in.RunProperty(t, testSeed(opts.Seed, name, t.Name), opts.Runs)
+			stats, err = in.RunProperty(t, testSeed(opts.Seed, name, t.Name), runs(opts, t))
 			cost = costs(stats.Costs)
 		} else {
 			_, err = in.RunTest(t)
@@ -244,6 +242,17 @@ func NewSeed() uint64 {
 			return s
 		}
 	}
+}
+
+// runs is how many times the property test t runs.
+func runs(opts Options, t *lang.Test) int {
+	switch {
+	case opts.Runs > 0:
+		return opts.Runs
+	case t.Runs > 0:
+		return t.Runs
+	}
+	return DefaultRuns
 }
 
 // testSeed is the seed of the test name in file, from the run's seed.

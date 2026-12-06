@@ -151,7 +151,7 @@ func testCmd(args []string, stdout, stderr io.Writer) int {
 	match := fs.String("match", "", "run only the tests whose names match this regular expression")
 	verbose := fs.Bool("v", false, "show what passing tests print, as well as failing ones")
 	seed := fs.Uint64("seed", 0, "the seed property tests draw their values from (default: random)")
-	runs := fs.Int("runs", runner.DefaultRuns, "how many times each property test runs")
+	runs := fs.Int("runs", 0, "how many times every property test runs (default: the test's :runs, or 100)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -193,7 +193,7 @@ func mutateCmd(args []string, stdout, stderr io.Writer) int {
 	workers := fs.Int("j", 0, "how many mutants to test at once (default: one per CPU)")
 	verbose := fs.Bool("v", false, "list the tests that catch each mutant, and the mutants skipped")
 	seed := fs.Uint64("seed", 0, "the seed property tests draw their values from, for every mutant (default: random)")
-	runs := fs.Int("runs", runner.DefaultRuns, "how many times each property test runs")
+	runs := fs.Int("runs", 0, "how many times every property test runs (default: the test's :runs, or 100)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
