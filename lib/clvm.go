@@ -27,6 +27,7 @@ func Install(in *lang.Interp) {
 	installCLVM(in)
 	installChia(in)
 	installSim(in)
+	installAddress(in)
 }
 
 // Data is v as CLVM data: atoms and pairs, with #t as 1, #f as () and a

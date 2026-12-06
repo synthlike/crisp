@@ -30,7 +30,7 @@ type Func struct {
 }
 
 // Signature is a builtin's call as its signature gives it, such as
-// "(sim/push sim spends [keys])".
+// "(chain/push sim spends [keys])".
 func (f *Func) Signature() string {
 	return "(" + strings.Join(append([]string{f.Name}, f.Args...), " ") + ")"
 }
@@ -133,7 +133,7 @@ func (in *Interp) Define(name string, v Value) {
 //
 // sig is its name and parameters, as a call: optional ones in brackets,
 // alone or in groups, and a last one ending in ... for any number more:
-// "sim/push sim spends [keys]", "coin/id coin-or-parent-id [puzzle-hash
+// "chain/push sim spends [keys]", "coin/id coin-or-parent-id [puzzle-hash
 // amount]", "+ numbers...". The parameters say how many arguments it
 // takes, and errors name them.
 func (in *Interp) Builtin(sig string, fn func(in *Interp, args []Value) (Value, error)) {
@@ -505,6 +505,7 @@ func init() {
 			return nil, in.errorf(n.Pos, "%s is outside a quasiquote", n.Src)
 		},
 		"if":         (*Interp).ifForm,
+		"when":       (*Interp).when,
 		"cond":       (*Interp).cond,
 		"do":         func(in *Interp, n *Node, env *Env) (Value, error) { return in.body(n.Items[1:], env) },
 		"and":        (*Interp).and,
@@ -641,6 +642,19 @@ func (in *Interp) ifForm(n *Node, env *Env) (Value, error) {
 		return in.eval(n.Items[2], env)
 	}
 	return in.eval(n.Items[3], env)
+}
+
+// when is (when c body...): the body's value if c is #t, and () if it is
+// #f.
+func (in *Interp) when(n *Node, env *Env) (Value, error) {
+	if len(n.Items) < 3 {
+		return nil, in.errorf(n.Pos, "when takes a condition and a body: (when c body...)")
+	}
+	c, err := in.condition(n.Items[1], env, "when")
+	if err != nil || !c {
+		return Nil, err
+	}
+	return in.body(n.Items[2:], env)
 }
 
 func (in *Interp) cond(n *Node, env *Env) (Value, error) {

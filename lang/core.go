@@ -13,7 +13,7 @@ import (
 // item Item of it, from 1, if Item isn't 0. The interpreter names the
 // argument from the builtin's signature:
 //
-//	sim/push: argument 2, spends, item 1: 0x18c6... is not a coin
+//	chain/push: argument 2, spends, item 1: 0x18c6... is not a coin
 type ArgError struct {
 	Arg, Item int
 	Err       error

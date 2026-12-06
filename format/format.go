@@ -27,7 +27,7 @@ import (
 // bodyForms are the forms with a body, and how many arguments come
 // before it.
 var bodyForms = map[string]int{
-	"def": 1, "test": 1, "test-property": 2, "let": 1, "fn": 1, "match": 1, "do": 0,
+	"def": 1, "test": 1, "test-property": 2, "let": 1, "fn": 1, "match": 1, "do": 0, "when": 1,
 }
 
 // list is an open list, as the formatter goes through the source.

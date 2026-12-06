@@ -159,6 +159,18 @@ func installChia(in *lang.Interp) {
 		id := c.ID()
 		return lang.Bytes(id[:]), nil
 	})
+	coinField := func(name string, field func(chia.Coin) lang.Value) {
+		in.Builtin(name+" coin", func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
+			c, err := Coin(args[0])
+			if err != nil {
+				return nil, lang.ArgErr(0, err)
+			}
+			return field(c), nil
+		})
+	}
+	coinField("coin/parent-id", func(c chia.Coin) lang.Value { return lang.Bytes(c.ParentCoinInfo[:]) })
+	coinField("coin/puzzle-hash", func(c chia.Coin) lang.Value { return lang.Bytes(c.PuzzleHash[:]) })
+	coinField("coin/amount", func(c chia.Coin) lang.Value { return lang.Int(new(big.Int).SetUint64(c.Amount)) })
 	in.Builtin("bls/secret-key seed", func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
 		seed, err := lang.AtomArg(args, 0)
 		if err != nil {

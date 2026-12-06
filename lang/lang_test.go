@@ -95,6 +95,8 @@ func TestEval(t *testing.T) {
 		{"`(a . ,(+ 1 1))", `(97 . 2)`},
 		// forms
 		{`(if (< 1 2) "yes" "no")`, `"yes"`},
+		{`(when (< 1 2) 1 "yes")`, `"yes"`},
+		{`(when (> 1 2) (fail "not run"))`, `()`},
 		{`(cond ((> 1 2) 1) ((> 2 1) 2) (else 3))`, `2`},
 		{`(cond ((> 1 2) 1) (else 3))`, `3`},
 		{`(and (< 1 2) (< 2 3))`, `#t`},
@@ -180,6 +182,9 @@ func TestFaults(t *testing.T) {
 		{`(1 2)`, `1 is an atom 1, not a function`},
 		{`(if 1 2 3)`, `if needs #t or #f, and 1 is 1: compare it with = or test it with nil?`},
 		{`(if (nil? ()) 2)`, `if takes a condition, a then and an else`},
+		{`(when (nil? ()))`, `when takes a condition and a body`},
+		{`(when 1 2)`, `when needs #t or #f, and 1 is 1`},
+		{`(when (< 1 2) (err 1) 2)`, `(err 1) returned (err 1), which was dropped`},
 		{`(+ 1 #t)`, `t.crisp:1:1: +: argument 2, numbers: #t is a bool, not an atom`},
 		{`(map first '(1))`, `first: argument 1, pair: 1 is not a pair`},
 		{`(/ 1 0)`, `division by zero`},

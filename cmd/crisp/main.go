@@ -1,8 +1,9 @@
 // Command crisp is a toolkit for developing Chia puzzles: crisp new
 // starts a project, crisp add copies in puzzles from another project,
 // crisp build compiles its puzzles, crisp test runs its tests, crisp
-// snapshot records and checks what they cost, and crisp mutate checks
-// that the tests notice changes to the puzzles.
+// snapshot records and checks what they cost, crisp mutate checks
+// that the tests notice changes to the puzzles, and crisp run runs a
+// script against a sim or a Chia network.
 package main
 
 import (
@@ -47,6 +48,9 @@ usage:
                                          change the puzzles, or those given, in small ways,
                                          and report the changes no test notices
   crisp fmt [-check] [path...]           indent the project's crisp files, or those in path
+  crisp run [-network testnet11|mainnet [-rpc url] [-broadcast [-mainnet]]] <script> [arg...]
+                                         run a script against a new sim, or a network: a dry
+                                         run unless -broadcast is given
   crisp eval <code>                      evaluate crisp code and print its value
 `
 
@@ -75,6 +79,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return snapshotCmd(args[1:], stdout, stderr)
 	case "fmt":
 		return fmtCmd(args[1:], stdout, stderr)
+	case "run":
+		return runCmd(args[1:], stdout, stderr)
 	case "eval":
 		return evalCmd(args[1:], stdout, stderr)
 	case "help", "-h", "-help", "--help":

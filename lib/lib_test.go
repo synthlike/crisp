@@ -73,17 +73,23 @@ func TestFaults(t *testing.T) {
 		{`(coin/id '(1 2 3))`, "the parent ID is 1, not 32 bytes"},
 		{`(sim/mint (sim/new) 0x01 1)`, "sim/mint: argument 2, puzzle-hash: 0x01 is not 32 bytes"},
 		{`(sim/mint (sim/new) (sha256 1) -1)`, "sim/mint: argument 3, amount: -1 is outside 0 to 2^64-1"},
-		{`(sim/push (sim/new) '(1))`, "sim/push: argument 2, spends, item 1: 1 is not a spend"},
+		{`(chain/push (sim/new) '(1))`, "chain/push: argument 2, spends, item 1: 1 is not a spend"},
 		{`(sim/mint 1 (sha256 1) 1)`, "sim/mint: argument 1, sim: 1 is not a sim"},
 		{`(standard/puzzle 0x01)`, "standard/puzzle: argument 1, public-key: not a public key"},
-		{`(sim/push (sim/new) () '(1))`, "sim/push: argument 3, keys, item 1: 1 is not a secret key"},
+		{`(chain/push (sim/new) () '(1))`, "chain/push: argument 3, keys, item 1: 1 is not a secret key"},
 		{`(curry 1 2 (fn (x) x))`, "curry: argument 3, arguments: #<fn> is function"},
 		// a helper that gives one spend where a list of them is wanted
-		{`(let ((s (sim/new)) (c (sim/mint s (sha256 1) 1))) (sim/push s (list c 1 ())))`,
-			"sim/push: argument 2, spends, item 1: its coin: 0x"},
+		{`(let ((s (sim/new)) (c (sim/mint s (sha256 1) 1))) (chain/push s (list c 1 ())))`,
+			"chain/push: argument 2, spends, item 1: its coin: 0x"},
 		{`(cost '(8) ())`, "clvm raise"},
 		{`(uncurry (compile "(mod (A) A)"))`, "not a curried program"},
 		{`(uncurry '(2 (1 . 5) (4 (1 . 1) 7)))`, "not a curried program"},
+		{`(coin/amount '(1 2))`, "coin/amount: argument 1, coin: (1 2) is not a coin"},
+		{`(coin/puzzle-hash (list (sha256 1) 0x01 1))`, "coin/puzzle-hash: argument 1, coin: the puzzle hash is 0x01, not 32 bytes"},
+		{`(chain/height 1)`, "chain/height: argument 1, chain: 1 is not a sim or a net"},
+		{`(address/decode "xch1notanaddress")`, "address/decode: argument 1, address: "},
+		{`(address/encode 1 (sha256 1))`, "1 is not a sim, a net or an address prefix"},
+		{`(chain/farm (sim/new) -1)`, "chain/farm: argument 2, seconds: -1 is outside"},
 	} {
 		in := newInterp(t)
 		_, err := in.Load("t.crisp", tc.src)
@@ -101,13 +107,13 @@ func TestCost(t *testing.T) {
 (def anyone 1)
 (def s (sim/new))
 (def coin (sim/mint s (tree-hash anyone) 1000))
-(assert-err (sim/push s (list (coin/spend coin anyone '((73 999))))))`); err != nil {
+(assert-err (chain/push s (list (coin/spend coin anyone '((73 999))))))`); err != nil {
 		t.Fatal(err)
 	}
 	if in.Cost != 0 {
 		t.Errorf("a rejected push cost %d", in.Cost)
 	}
-	if _, err := in.Load("u.crisp", `(sim/push s (list (coin/spend coin anyone '((73 1000)))))`); err != nil {
+	if _, err := in.Load("u.crisp", `(chain/push s (list (coin/spend coin anyone '((73 1000)))))`); err != nil {
 		t.Fatal(err)
 	}
 	pushed := in.Cost
@@ -142,12 +148,12 @@ func TestPuzzleAndSolution(t *testing.T) {
 (def anyone 1)
 (def s (sim/new))
 (def coin (sim/mint s (tree-hash anyone) 1000))
-(assert-eq (sim/puzzle-and-solution s coin) ())
+(assert-eq (chain/puzzle-and-solution s coin) ())
 (def spend (coin/spend coin anyone (list (list 51 (tree-hash anyone) 1000) '(1 "a secret"))))
-(assert-eq (sim/push s (list spend)) (ok "SUCCESS"))
-(assert-eq (sim/puzzle-and-solution s coin) ())   ; in the mempool, not a block
-(sim/farm s)
-(assert-eq (sim/puzzle-and-solution s coin) spend)`); err != nil {
+(assert-eq (chain/push s (list spend)) (ok "SUCCESS"))
+(assert-eq (chain/puzzle-and-solution s coin) ())   ; in the mempool, not a block
+(chain/farm s)
+(assert-eq (chain/puzzle-and-solution s coin) spend)`); err != nil {
 		t.Fatal(err)
 	}
 }

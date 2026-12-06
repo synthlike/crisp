@@ -30,6 +30,11 @@ func TestSource(t *testing.T) {
     ((x (gen/int 0 9)))
   (= x x))
 `},
+		{"when's body is indented 2", `
+(when (sim? chain)
+(sim/mint chain ph 1))`, `(when (sim? chain)
+  (sim/mint chain ph 1))
+`},
 		{"a call with no argument on its line indents 2", `
 (list
 1

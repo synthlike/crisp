@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/big"
 
 	"github.com/synthlike/go-chia/bls"
 	"github.com/synthlike/go-chia/chia"
+	"github.com/synthlike/go-chia/network"
 	"github.com/synthlike/go-chia/puzzles/standard"
 	"github.com/synthlike/go-chia/rpc"
 	"github.com/synthlike/go-chia/sign"
@@ -15,6 +17,28 @@ import (
 	"github.com/synthlike/crisp/lang"
 )
 
+// chain is what the chain/* functions spend coins on and look them up in:
+// a simulator (Sim) or a Chia network (Net).
+type chain interface {
+	lang.Object
+	network() network.Network
+	// pushSigned offers a signed bundle: (ok status), or (err (:kind
+	// "CODE")) for a bundle the chain turns down. An error is a failure
+	// to ask, such as a node that doesn't answer.
+	pushSigned(in *lang.Interp, sb chia.SpendBundle) (lang.Value, error)
+	// farm moves the chain on: seconds is 0 for one block.
+	farm(seconds uint64) (uint32, error)
+	coins(ph chia.Bytes32) ([]chia.Coin, error)
+	// record is the coin's record, and false for a coin the chain doesn't
+	// have.
+	record(id chia.Bytes32) (rpc.CoinRecord, bool, error)
+	// puzzleAndSolution is the spend of the coin, and false for a coin
+	// that isn't spent.
+	puzzleAndSolution(id chia.Bytes32) (chia.CoinSpend, bool, error)
+	height() (uint32, error)
+	time() (uint64, error)
+}
+
 // Sim is a go-chia simulator: an in-memory coin set and mempool that
 // validates spend bundles as a node does. It is crisp's one value that
 // changes.
@@ -22,12 +46,79 @@ type Sim struct{ S *sim.Sim }
 
 func (Sim) TypeName() string { return "sim" }
 
+func (s Sim) network() network.Network { return s.S.Network() }
+
+func (s Sim) farm(seconds uint64) (uint32, error) {
+	if seconds == 0 {
+		return s.S.Farm().Height, nil
+	}
+	return s.S.FarmAfter(seconds).Height, nil
+}
+
+func (s Sim) coins(ph chia.Bytes32) ([]chia.Coin, error) {
+	var coins []chia.Coin
+	for _, r := range s.S.CoinRecordsByPuzzleHash(ph, rpc.CoinQuery{}) {
+		coins = append(coins, r.Coin)
+	}
+	return coins, nil
+}
+
+func (s Sim) record(id chia.Bytes32) (rpc.CoinRecord, bool, error) {
+	r, ok := s.S.CoinRecord(id)
+	return r, ok, nil
+}
+
+func (s Sim) puzzleAndSolution(id chia.Bytes32) (chia.CoinSpend, bool, error) {
+	cs, ok := s.S.PuzzleAndSolution(id)
+	return cs, ok, nil
+}
+
+func (s Sim) height() (uint32, error) { return s.S.Height(), nil }
+func (s Sim) time() (uint64, error)   { return s.S.Timestamp(), nil }
+
+// pushSigned offers a signed bundle to the simulator: (ok "SUCCESS"),
+// (err (:pending "CODE")) for a bundle the mempool holds back, waiting on
+// a height lock or conflicting with a bundle it has, and (err (:mempool
+// "CODE")) for one rejected. The cost of a bundle the mempool accepts is
+// added to in's.
+func (s Sim) pushSigned(in *lang.Interp, sb chia.SpendBundle) (lang.Value, error) {
+	status, err := s.S.PushTx(sb)
+	if err == nil {
+		if conds, err := sim.Validate(sb, sim.MaxTxCost, sim.MempoolMode, s.S.Network()); err == nil {
+			in.AddCost(conds.Cost)
+		}
+		return &lang.Result{Ok: true, Value: lang.String(status)}, nil
+	}
+	kind := "mempool"
+	if status == rpc.StatusPending {
+		kind = "pending"
+	}
+	return rejected(kind, err), nil
+}
+
+// rejected is (err (:kind "CODE")) for a validation error, or (err (:kind
+// "message")) for another.
+func rejected(kind string, err error) lang.Value {
+	if code := sim.ErrorCode(err); code != 0 {
+		return errResult(kind, code.String())
+	}
+	return errResult(kind, err.Error())
+}
+
 func simArg(args []lang.Value) (*sim.Sim, error) {
 	s, ok := args[0].(Sim)
 	if !ok {
 		return nil, lang.ArgErr(0, fmt.Errorf("%s is not a sim", lang.Format(args[0])))
 	}
 	return s.S, nil
+}
+
+func chainArg(args []lang.Value) (chain, error) {
+	c, ok := args[0].(chain)
+	if !ok {
+		return nil, lang.ArgErr(0, fmt.Errorf("%s is not a sim or a net", lang.Format(args[0])))
+	}
+	return c, nil
 }
 
 // CoinSpend is the spend v, (coin puzzle solution).
@@ -68,8 +159,8 @@ func signer(keys []bls.SecretKey) *sign.KeySigner {
 
 // partialSign signs what spends' AGG_SIG_* conditions require that keys,
 // or their synthetic keys, can sign, and aggregates the signatures.
-func partialSign(s *sim.Sim, spends []chia.CoinSpend, keys []bls.SecretKey) (bls.Signature, error) {
-	reqs, err := sign.RequiredSignatures(spends, s.Network())
+func partialSign(net network.Network, spends []chia.CoinSpend, keys []bls.SecretKey) (bls.Signature, error) {
+	reqs, err := sign.RequiredSignatures(spends, net)
 	if err != nil {
 		return bls.Signature{}, err
 	}
@@ -90,42 +181,19 @@ func partialSign(s *sim.Sim, spends []chia.CoinSpend, keys []bls.SecretKey) (bls
 }
 
 // push signs spends with keys, and their synthetic keys, and offers the
-// bundle to the simulator, as pushSigned does, or gives (err (:sign
-// "...")) for a signature no key gives.
-func push(in *lang.Interp, s *sim.Sim, spends []chia.CoinSpend, keys []bls.SecretKey) lang.Value {
-	sb, err := sign.SpendBundle(context.Background(), spends, s.Network(), signer(keys))
+// bundle to c, as pushSigned does, or gives (err (:sign "...")) for a
+// signature no key gives.
+func push(in *lang.Interp, c chain, spends []chia.CoinSpend, keys []bls.SecretKey) (lang.Value, error) {
+	sb, err := sign.SpendBundle(context.Background(), spends, c.network(), signer(keys))
 	var missing *sign.MissingKeyError
 	switch {
 	case errors.As(err, &missing):
-		return errResult("sign", err.Error())
+		return errResult("sign", err.Error()), nil
 	case err != nil:
-		// a puzzle that fails to run: let the simulator say why
+		// a puzzle that fails to run: let the chain say why
 		sb = chia.SpendBundle{CoinSpends: spends, AggregatedSignature: bls.Aggregate()}
 	}
-	return pushSigned(in, s, sb)
-}
-
-// pushSigned offers a signed bundle to the simulator: (ok "SUCCESS"),
-// (err (:pending "CODE")) for a bundle the mempool holds back, waiting on
-// a height lock or conflicting with a bundle it has, and (err (:mempool
-// "CODE")) for one rejected. The cost of a bundle the mempool accepts is
-// added to in's.
-func pushSigned(in *lang.Interp, s *sim.Sim, sb chia.SpendBundle) lang.Value {
-	status, err := s.PushTx(sb)
-	if err == nil {
-		if conds, err := sim.Validate(sb, sim.MaxTxCost, sim.MempoolMode, s.Network()); err == nil {
-			in.AddCost(conds.Cost)
-		}
-		return &lang.Result{Ok: true, Value: lang.String(status)}
-	}
-	kind := "mempool"
-	if status == rpc.StatusPending {
-		kind = "pending"
-	}
-	if code := sim.ErrorCode(err); code != 0 {
-		return errResult(kind, code.String())
-	}
-	return errResult(kind, err.Error())
+	return c.pushSigned(in, sb)
 }
 
 // spendsArg is the spends of argument i.
@@ -166,7 +234,16 @@ func installSim(in *lang.Interp) {
 	in.Builtin("sim/new", func(_ *lang.Interp, _ []lang.Value) (lang.Value, error) {
 		return Sim{sim.New()}, nil
 	})
+	in.Builtin("sim? value", func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
+		_, ok := args[0].(Sim)
+		return lang.Bool(ok), nil
+	})
 	in.Builtin("sim/mint sim puzzle-hash amount", func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
+		if _, ok := args[0].(chain); ok {
+			if _, ok := args[0].(Sim); !ok {
+				return nil, lang.ArgErr(0, fmt.Errorf("coins can only be minted in a sim, not on %s", lang.Format(args[0])))
+			}
+		}
 		s, err := simArg(args)
 		if err != nil {
 			return nil, err
@@ -192,8 +269,8 @@ func installSim(in *lang.Interp) {
 		}
 		return lang.List(args...), nil
 	})
-	in.Builtin("sim/push sim spends [keys]", func(in *lang.Interp, args []lang.Value) (lang.Value, error) {
-		s, err := simArg(args)
+	in.Builtin("chain/push chain spends [keys]", func(in *lang.Interp, args []lang.Value) (lang.Value, error) {
+		c, err := chainArg(args)
 		if err != nil {
 			return nil, err
 		}
@@ -207,10 +284,10 @@ func installSim(in *lang.Interp) {
 				return nil, err
 			}
 		}
-		return push(in, s, spends, keys), nil
+		return push(in, c, spends, keys)
 	})
-	in.Builtin("sim/sign sim spends keys", func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
-		s, err := simArg(args)
+	in.Builtin("chain/sign chain spends keys", func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
+		c, err := chainArg(args)
 		if err != nil {
 			return nil, err
 		}
@@ -222,15 +299,15 @@ func installSim(in *lang.Interp) {
 		if err != nil {
 			return nil, err
 		}
-		sig, err := partialSign(s, spends, keys)
+		sig, err := partialSign(c.network(), spends, keys)
 		if err != nil {
 			return nil, err
 		}
 		b := sig.Bytes()
 		return lang.Bytes(b[:]), nil
 	})
-	in.Builtin("sim/push-signed sim spends signature", func(in *lang.Interp, args []lang.Value) (lang.Value, error) {
-		s, err := simArg(args)
+	in.Builtin("chain/push-signed chain spends signature", func(in *lang.Interp, args []lang.Value) (lang.Value, error) {
+		c, err := chainArg(args)
 		if err != nil {
 			return nil, err
 		}
@@ -242,27 +319,27 @@ func installSim(in *lang.Interp) {
 		if err != nil {
 			return nil, err
 		}
-		return pushSigned(in, s, chia.SpendBundle{CoinSpends: spends, AggregatedSignature: sig}), nil
+		return c.pushSigned(in, chia.SpendBundle{CoinSpends: spends, AggregatedSignature: sig})
 	})
-	in.Builtin("sim/farm sim [seconds]", func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
-		s, err := simArg(args)
+	in.Builtin("chain/farm chain [seconds]", func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
+		c, err := chainArg(args)
 		if err != nil {
 			return nil, err
 		}
-		var b sim.Block
+		var seconds uint64
 		if len(args) == 2 {
-			seconds, err := uint64Arg(args, 1)
-			if err != nil {
+			if seconds, err = uint64Arg(args, 1); err != nil {
 				return nil, err
 			}
-			b = s.FarmAfter(seconds)
-		} else {
-			b = s.Farm()
 		}
-		return lang.Int64(int64(b.Height)), nil
+		h, err := c.farm(seconds)
+		if err != nil {
+			return nil, err
+		}
+		return lang.Int64(int64(h)), nil
 	})
-	in.Builtin("sim/coins sim puzzle-hash", func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
-		s, err := simArg(args)
+	in.Builtin("chain/coins chain puzzle-hash", func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
+		c, err := chainArg(args)
 		if err != nil {
 			return nil, err
 		}
@@ -270,37 +347,47 @@ func installSim(in *lang.Interp) {
 		if err != nil {
 			return nil, err
 		}
-		var coins []lang.Value
-		for _, r := range s.CoinRecordsByPuzzleHash(ph, rpc.CoinQuery{}) {
-			coins = append(coins, CoinValue(r.Coin))
-		}
-		return lang.List(coins...), nil
-	})
-	in.Builtin("sim/spent? sim coin", func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
-		s, err := simArg(args)
+		coins, err := c.coins(ph)
 		if err != nil {
 			return nil, err
 		}
-		c, err := Coin(args[1])
+		vs := make([]lang.Value, len(coins))
+		for i, coin := range coins {
+			vs[i] = CoinValue(coin)
+		}
+		return lang.List(vs...), nil
+	})
+	in.Builtin("chain/spent? chain coin", func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
+		c, err := chainArg(args)
+		if err != nil {
+			return nil, err
+		}
+		coin, err := Coin(args[1])
 		if err != nil {
 			return nil, lang.ArgErr(1, err)
 		}
-		r, ok := s.CoinRecord(c.ID())
+		r, ok, err := c.record(coin.ID())
+		if err != nil {
+			return nil, err
+		}
 		if !ok {
-			return nil, fmt.Errorf("the sim has no coin %s", c.ID())
+			return nil, fmt.Errorf("%s has no coin %s", lang.Format(args[0]), coin.ID())
 		}
 		return lang.Bool(r.Spent), nil
 	})
-	in.Builtin("sim/puzzle-and-solution sim coin", func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
-		s, err := simArg(args)
+	in.Builtin("chain/puzzle-and-solution chain coin", func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
+		c, err := chainArg(args)
 		if err != nil {
 			return nil, err
 		}
-		c, err := Coin(args[1])
+		coin, err := Coin(args[1])
 		if err != nil {
 			return nil, lang.ArgErr(1, err)
 		}
-		cs, ok := s.PuzzleAndSolution(c.ID())
+		cs, ok, err := c.puzzleAndSolution(coin.ID())
+		if err != nil {
+			return nil, err
+		}
 		if !ok {
 			return lang.Nil, nil
 		}
@@ -314,18 +401,26 @@ func installSim(in *lang.Interp) {
 		}
 		return lang.List(CoinValue(cs.Coin), puzzle, solution), nil
 	})
-	in.Builtin("sim/height sim", func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
-		s, err := simArg(args)
+	in.Builtin("chain/height chain", func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
+		c, err := chainArg(args)
 		if err != nil {
 			return nil, err
 		}
-		return lang.Int64(int64(s.Height())), nil
+		h, err := c.height()
+		if err != nil {
+			return nil, err
+		}
+		return lang.Int64(int64(h)), nil
 	})
-	in.Builtin("sim/time sim", func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
-		s, err := simArg(args)
+	in.Builtin("chain/time chain", func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
+		c, err := chainArg(args)
 		if err != nil {
 			return nil, err
 		}
-		return lang.Int64(int64(s.Timestamp())), nil
+		t, err := c.time()
+		if err != nil {
+			return nil, err
+		}
+		return lang.Int(new(big.Int).SetUint64(t)), nil
 	})
 }
