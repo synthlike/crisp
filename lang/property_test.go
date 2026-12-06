@@ -137,6 +137,18 @@ func TestIntGenEdges(t *testing.T) {
 	if len(seen) != 11 {
 		t.Errorf("drew %d of the 11 values", len(seen))
 	}
+	// in a wide range, 0's neighbours come up often: off-by-one guards
+	// such as (> fee -1) are wrong exactly there
+	wide := IntGen(big.NewInt(-1_000_000), big.NewInt(1_000_000_000))
+	counts := map[int64]int{}
+	for range 1000 {
+		counts[wide.Draw(r).(*big.Int).Int64()]++
+	}
+	for _, n := range []int64{-1_000_000, -999_999, -1, 0, 1, 999_999_999, 1_000_000_000} {
+		if counts[n] < 10 {
+			t.Errorf("drew %d %d times in 1000", n, counts[n])
+		}
+	}
 	// a range wider than 64 bits
 	huge := IntGen(big.NewInt(0), new(big.Int).Lsh(big.NewInt(1), 200))
 	for range 100 {

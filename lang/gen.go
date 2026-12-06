@@ -41,8 +41,9 @@ func GenArg(args []Value, i int) (*Gen, error) {
 }
 
 // IntGen draws integers from lo to hi, inclusive, more often at the
-// edges: lo, hi, their neighbours and 0. It shrinks toward 0, or the end
-// of the range nearer 0.
+// edges: lo, hi, 0 (or the end nearer it) and the neighbours of each, as
+// off-by-one mistakes sit there. It shrinks toward 0, or the end of the
+// range nearer 0.
 func IntGen(lo, hi *big.Int) *Gen {
 	target := new(big.Int)
 	if lo.Sign() > 0 {
@@ -52,9 +53,14 @@ func IntGen(lo, hi *big.Int) *Gen {
 	}
 	span := new(big.Int).Sub(hi, lo)
 	span.Add(span, big.NewInt(1))
-	edges := []*big.Int{lo, hi, target}
-	if span.Cmp(big.NewInt(2)) > 0 {
-		edges = append(edges, new(big.Int).Add(lo, big.NewInt(1)), new(big.Int).Sub(hi, big.NewInt(1)))
+	var edges []*big.Int
+	for _, e := range []*big.Int{lo, hi, target} {
+		for _, d := range []int64{-1, 0, 1} {
+			n := new(big.Int).Add(e, big.NewInt(d))
+			if n.Cmp(lo) >= 0 && n.Cmp(hi) <= 0 && !slices.ContainsFunc(edges, func(e *big.Int) bool { return e.Cmp(n) == 0 }) {
+				edges = append(edges, n)
+			}
+		}
 	}
 	return &Gen{
 		Desc: fmt.Sprintf("(gen/int %s %s)", lo, hi),

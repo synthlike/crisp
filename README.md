@@ -212,7 +212,7 @@ can fail `(< (+ a b) 150)` with no single step that keeps it failing.
 
 | Generator | Draws | Shrinks toward |
 | --- | --- | --- |
-| `(gen/int lo hi)` | integers from `lo` to `hi`, more often `lo`, `hi`, their neighbours and 0 | 0, or the end nearer 0 |
+| `(gen/int lo hi)` | integers from `lo` to `hi`, more often `lo`, `hi` and 0, and the neighbours of each, where off-by-one mistakes are | 0, or the end nearer 0 |
 | `(gen/bytes n)`, `(gen/bytes min max)` | atoms of `n` bytes, or `min` to `max`, now and then all `0x00` or `0xff` | fewer bytes, all zero |
 | `(gen/list g [min max])` | lists of what `g` draws, 0 to 10 long by default | fewer items, then simpler ones |
 | `(gen/one-of x...)` | one of the values, or a draw from the generators among them | the first |
