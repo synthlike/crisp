@@ -48,6 +48,7 @@ Ran 1 test suite in 40.5ms: 3 tests passed, 0 failed (3 total tests)
 | `crisp add -from <source> <puzzle...>` | Copy puzzles and their includes from a local folder or Git repository. [Vendoring guide](#chias-puzzles) |
 | `crisp mutate [puzzle...]` | Find small puzzle changes that your tests let through. [Mutation testing](#mutation-testing) |
 | `crisp snapshot` | Record test costs in `.crisp-snapshot` or check them in CI with `-check`. [Cost snapshots](#cost-snapshots) |
+| `crisp fmt [path...]` | Indent Crisp files, or use `-check` to flag files that need formatting. |
 | `crisp eval <code>` | Evaluate a Crisp expression from the command line. |
 
 Run `crisp help` for the command list and `crisp test -h` for test flags.
@@ -512,6 +513,7 @@ another bundle, to show it replays or doesn't.
 | `runner` | Runs test files and reports them |
 | `mutate` | Mutation testing: mutates puzzles and runs the tests against each |
 | `snapshot` | Cost snapshots: writes, reads and compares `.crisp-snapshot` |
+| `format` | Indents crisp source, as `crisp fmt` does |
 | `project` | Creates projects and finds their root |
 | `vendoring` | Copies puzzles from another project into one, as `crisp add` does |
 | `cmd/crisp` | The command |

@@ -10,12 +10,16 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	iofs "io/fs"
 	"os"
+	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/synthlike/crisp/build"
+	"github.com/synthlike/crisp/format"
 	"github.com/synthlike/crisp/lang"
 	"github.com/synthlike/crisp/lib"
 	"github.com/synthlike/crisp/mutate"
@@ -42,6 +46,7 @@ usage:
   crisp mutate [-test path] [-match re] [-j n] [-v] [puzzle...]
                                          change the puzzles, or those given, in small ways,
                                          and report the changes no test notices
+  crisp fmt [-check] [path...]           indent the project's crisp files, or those in path
   crisp eval <code>                      evaluate crisp code and print its value
 `
 
@@ -68,6 +73,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return mutateCmd(args[1:], stdout, stderr)
 	case "snapshot":
 		return snapshotCmd(args[1:], stdout, stderr)
+	case "fmt":
+		return fmtCmd(args[1:], stdout, stderr)
 	case "eval":
 		return evalCmd(args[1:], stdout, stderr)
 	case "help", "-h", "-help", "--help":
@@ -364,6 +371,93 @@ func mutateCmd(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+func fmtCmd(args []string, stdout, stderr io.Writer) int {
+	fs := flags("fmt", stderr)
+	check := fs.Bool("check", false, "list the files that aren't formatted, and exit 1 if there are any, without changing them")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	root, err := project.FindRoot(".")
+	if err != nil {
+		fmt.Fprintf(stderr, "crisp: %v\n", err)
+		return 1
+	}
+	paths := fs.Args()
+	if len(paths) == 0 {
+		paths = []string{root}
+	}
+	files, err := crispFiles(paths)
+	if err != nil {
+		fmt.Fprintf(stderr, "crisp: %v\n", err)
+		return 1
+	}
+	code := 0
+	for _, f := range files {
+		name := f
+		if rel, err := filepath.Rel(root, f); err == nil && !strings.HasPrefix(rel, "..") {
+			name = rel
+		}
+		src, err := os.ReadFile(f)
+		if err != nil {
+			fmt.Fprintf(stderr, "crisp: %v\n", err)
+			return 1
+		}
+		out, err := format.Source(string(src))
+		if err != nil {
+			fmt.Fprintf(stderr, "crisp: %s: %v\n", name, err)
+			code = 1
+			continue
+		}
+		if out == string(src) {
+			continue
+		}
+		if *check {
+			fmt.Fprintln(stdout, name)
+			code = 1
+			continue
+		}
+		if err := os.WriteFile(f, []byte(out), 0o644); err != nil {
+			fmt.Fprintf(stderr, "crisp: %v\n", err)
+			return 1
+		}
+		fmt.Fprintf(stdout, "Formatted %s\n", name)
+	}
+	return code
+}
+
+// crispFiles are the .crisp files of paths, sorted: files as given, and
+// those in directories, outside out/ and hidden folders.
+func crispFiles(paths []string) ([]string, error) {
+	var files []string
+	for _, p := range paths {
+		info, err := os.Stat(p)
+		if err != nil {
+			return nil, err
+		}
+		if !info.IsDir() {
+			files = append(files, p)
+			continue
+		}
+		err = filepath.WalkDir(p, func(path string, d iofs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if d.IsDir() && path != p && (strings.HasPrefix(d.Name(), ".") || d.Name() == "out") {
+				return filepath.SkipDir
+			}
+			if !d.IsDir() && strings.HasSuffix(path, ".crisp") {
+				files = append(files, path)
+			}
+			return nil
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+	slices.Sort(files)
+	return slices.Compact(files), nil
 }
 
 func evalCmd(args []string, stdout, stderr io.Writer) int {

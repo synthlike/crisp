@@ -212,3 +212,32 @@ func waitFor(t *testing.T, b *syncBuffer, text string) {
 	}
 	t.Fatalf("no %q in:\n%s", text, b.String())
 }
+
+func TestFmt(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if code, _, errOut := crisp("new", "-no-git", "p"); code != 0 {
+		t.Fatal(errOut)
+	}
+	t.Chdir("p")
+	if code, out, errOut := crisp("fmt", "-check"); code != 0 || out != "" {
+		t.Fatalf("a new project needs formatting: %d %q %q", code, out, errOut)
+	}
+	os.WriteFile("test/messy.crisp", []byte("(test \"t\"\n(= 1\n1))\n"), 0o644)
+	if code, out, _ := crisp("fmt", "-check"); code != 1 || out != "test/messy.crisp\n" {
+		t.Errorf("fmt -check: %d %q", code, out)
+	}
+	if src, _ := os.ReadFile("test/messy.crisp"); !strings.HasPrefix(string(src), "(test \"t\"\n(=") {
+		t.Errorf("fmt -check changed the file:\n%s", src)
+	}
+	if code, out, _ := crisp("fmt"); code != 0 || out != "Formatted test/messy.crisp\n" {
+		t.Errorf("fmt: %d %q", code, out)
+	}
+	if src, _ := os.ReadFile("test/messy.crisp"); string(src) != "(test \"t\"\n  (= 1\n     1))\n" {
+		t.Errorf("formatted:\n%s", src)
+	}
+	// a file that doesn't parse is reported and left alone
+	os.WriteFile("test/broken.crisp", []byte("(test \"t\""), 0o644)
+	if code, _, errOut := crisp("fmt", "test/broken.crisp"); code != 1 || !strings.Contains(errOut, "test/broken.crisp: line 1: a ( that isn't closed") {
+		t.Errorf("broken: %d %q", code, errOut)
+	}
+}
