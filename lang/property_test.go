@@ -30,6 +30,10 @@ func TestPropertyShrinks(t *testing.T) {
 		// to the boundary
 		{`(test-property "small" ((x (gen/int 0 1_000_000))) (< x 1000))`, "x = 1000"},
 		{`(test-property "negative" ((x (gen/int -1_000_000 -1))) (> x -10))`, "x = -10"},
+		// halving alone goes from 3 to 0 and 2: odd values need 1 tried
+		{`(test-property "even" ((x (gen/int 0 1_000_000))) (= (mod x 2) 0))`, "x = 1"},
+		{`(test-property "even" ((x (gen/int -1_000_000 0))) (= (mod x 2) 0))`, "x = -1"},
+		{`(test-property "three" ((x (gen/int 0 1_000_000))) (not (= (mod x 3) 2)))`, "x = 2"},
 		// a range away from 0 shrinks toward its end nearer 0
 		{`(test-property "above" ((x (gen/int 500 1000))) (> x 700))`, "x = 500"},
 		// lists lose items, then their items shrink

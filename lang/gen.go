@@ -72,13 +72,30 @@ func IntGen(lo, hi *big.Int) *Gen {
 		},
 		Shrink: func(raw any) []any {
 			v := raw.(*big.Int)
-			var out []any
-			// target, then halfway between target and v, and so on, to a
-			// step of 1
-			for d := new(big.Int).Sub(v, target); d.Sign() != 0; d = new(big.Int).Quo(d, big.NewInt(2)) {
-				out = append(out, new(big.Int).Sub(v, d))
+			dist := new(big.Int).Sub(v, target)
+			if dist.Sign() == 0 {
+				return nil
 			}
-			return out
+			// the simplest values: target and the next few from it toward
+			// v, which halving alone can step over, as it goes from 3 to 0
+			// and 2, never 1, and an odd value can't shrink
+			step := big.NewInt(int64(dist.Sign()))
+			var out []any
+			for k := range int64(5) {
+				c := new(big.Int).Add(target, new(big.Int).Mul(step, big.NewInt(k)))
+				if new(big.Int).Abs(new(big.Int).Sub(c, target)).Cmp(new(big.Int).Abs(dist)) >= 0 {
+					break
+				}
+				out = append(out, c)
+			}
+			// then halfway between target and v, and so on, to a step of 1
+			for d := new(big.Int).Quo(dist, big.NewInt(2)); d.Sign() != 0; d = new(big.Int).Quo(d, big.NewInt(2)) {
+				if c := new(big.Int).Sub(v, d); new(big.Int).Abs(new(big.Int).Sub(c, target)).Cmp(big.NewInt(5)) >= 0 {
+					out = append(out, c)
+				}
+			}
+			out = append(out, new(big.Int).Sub(v, step))
+			return slices.CompactFunc(out, func(a, b any) bool { return a.(*big.Int).Cmp(b.(*big.Int)) == 0 })
 		},
 		Simplest: func() any { return target },
 		Value:    func(_ *Interp, raw any) (Value, error) { return Int(raw.(*big.Int)), nil },
