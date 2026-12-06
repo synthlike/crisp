@@ -314,29 +314,35 @@ would notice:
 | `arithmetic` | `(+ a b)` becomes `(- a b)`, and `(- a b)` becomes `(+ a b)` |
 | `raise` | `(x ...)` becomes `()`, so what was refused passes |
 | `constant` | `(defconstant NAME n)` has `n+1` |
+| `call` | a call `(f a)` of a function of one parameter, defined in the puzzle, becomes `a`, as if `f` did nothing: `(even n)` becomes `n` |
+| `branch` | `(if c a b)` becomes `(if c b a)` |
+| `drop` | `(c a rest)` becomes `rest`, so a list, such as the conditions, loses an item |
 
 A puzzle that pays an amount less a fee of 10, refusing amounts not
 above the fee, tested only on the happy path:
 
 ```
 $ crisp mutate
-Mutating 1 puzzle: 6 mutants, each tested against 1 test
+Mutating 1 puzzle: 7 mutants, each tested against 1 test
 
-[KILLED]     puzzles/fee.clsp:3:20  constant  10 → 11  (1 test)
+[KILLED]     puzzles/fee.clsp:3:20  constant  10 → 11
+[KILLED]     puzzles/fee.clsp:4:3  branch  (if (> amount FEE) (list (list CREATE_COIN 0xcafe (- amount… → (if (> amount FEE) (x) (list (list CREATE_COIN 0xcafe (- am…
 [SURVIVED]   puzzles/fee.clsp:4:7  guard  (> amount FEE) → 1
 [SURVIVED]   puzzles/fee.clsp:4:7  boundary  (> amount FEE) → (> (+ amount 1) FEE)
-[KILLED]     puzzles/fee.clsp:5:13  condition  (list CREATE_COIN 0xcafe (- amount FEE)) → (list 1)  (1 test)
-[KILLED]     puzzles/fee.clsp:5:38  arithmetic  (- amount FEE) → (+ amount FEE)  (1 test)
+[KILLED]     puzzles/fee.clsp:5:13  condition  (list CREATE_COIN 0xcafe (- amount FEE)) → (list 1)
+[KILLED]     puzzles/fee.clsp:5:38  arithmetic  (- amount FEE) → (+ amount FEE)
 [SURVIVED]   puzzles/fee.clsp:6:7  raise  (x) → ()
 
-Mutated 1 puzzle in 28ms: 6 mutants tested, 3 killed, 3 survived
+Mutated 1 puzzle in 19ms: 7 mutants tested, 4 killed, 3 survived
 ```
 
 No test tries an amount the puzzle should refuse. Two tests fix that:
 one that 10 is refused, and one that 11 is taken. The second is what
 catches the boundary: a refusal test needs an acceptance just inside
-the line, or it can't tell `>` from `>=`. Then every mutant is killed,
-and `-v` lists the tests that caught each:
+the line, or it can't tell `>` from `>=`. Then every mutant is killed.
+A mutant's tests stop at the first that fails, so a plain run doesn't
+say how many catch it. `-v` runs them all, and lists the tests that
+caught each:
 
 ```
 [KILLED]     puzzles/fee.clsp:4:7  boundary  (> amount FEE) → (> (+ amount 1) FEE)  (1 test)
@@ -345,6 +351,10 @@ and `-v` lists the tests that caught each:
 
 The tests must pass before anything is mutated. Mutants are tested in
 parallel (`-j` sets how many at once) and reported in source order.
+Each runs only the test files that compile its puzzle: those whose
+`compile-file` calls, or those of the files they `use`, name it. A file
+that compiles a path it builds, such as `(compile-file (str "puzzles/"
+name))`, runs for every mutant.
 A mutant that doesn't compile, or compiles to the same program (an
 unused constant, say), isn't tested; `-v` lists those too.
 Property tests draw from one seed, random unless `-seed` gives it, for
@@ -364,13 +374,13 @@ then `>=` and `>` refuse the same spends. A comment marks it, so
 ```
 
 `; mutate: skip` skips every mutant that starts on its line, and
-`; mutate: skip boundary guard` only those kinds. Give the equivalent
-comparison a line of its own: had `(> payout 0)` shared the line, the
-comment would skip its boundary mutant too, which a test can catch.
+`; mutate: skip boundary guard` only those kinds. A comment that ends
+with a form skips only that form's mutants, so a line can't hide
+another that a test can catch: `; mutate: skip boundary (> amount 0)`
+on a line that also holds `(> payout 0)` leaves the second alone.
 
-Every mutant runs the whole suite, so mutating a large project takes a
-while. Name the puzzles you're working on (`crisp mutate
-puzzles/fee.clsp`).
+Mutating a large project takes a while. Name the puzzles you're working
+on (`crisp mutate puzzles/fee.clsp`).
 
 Puzzles `crisp add` copied in are left out unless named, and so is
 `test/vendored.crisp`, even when they are: its hash checks fail for any

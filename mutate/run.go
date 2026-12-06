@@ -139,6 +139,17 @@ func Run(opts Options) (Summary, error) {
 	if base.Failed > 0 {
 		return sum, fmt.Errorf("%w: %s", ErrFailing, strings.Join(killers(base), "; "))
 	}
+	// each mutant is tested against the files that compile its puzzle,
+	// and, unless every killer is wanted, until one fails
+	testFiles, err := runner.Files(opts.Root, testPaths)
+	if err != nil {
+		return sum, err
+	}
+	fileDeps := map[string]deps{}
+	for _, f := range testFiles {
+		fileDeps[f] = findDeps(opts.Root, f)
+	}
+	tests.FailFast = !opts.Verbose
 
 	files, err := build.Files(opts.Root, opts.Puzzles)
 	if err != nil {
@@ -221,7 +232,14 @@ func Run(opts Options) (Summary, error) {
 		go func() {
 			defer wg.Done()
 			for i := range jobs {
-				r, err := test(opts, tests, root, mutants[i], originals[mutants[i].File])
+				t := tests
+				t.Paths = nil
+				for _, f := range testFiles {
+					if fileDeps[f].compiles(mutants[i].File) {
+						t.Paths = append(t.Paths, f)
+					}
+				}
+				r, err := test(opts, t, root, mutants[i], originals[mutants[i].File])
 				if err != nil {
 					once.Do(func() { runErr = err })
 				}
@@ -294,8 +312,18 @@ func test(opts Options, tests runner.Options, root string, m Mutant, original la
 		r.Status = Unchanged
 		return r, nil
 	}
+	if len(tests.Paths) == 0 {
+		// no test compiles the puzzle, so none notices the change
+		r.Status = Survived
+		return r, nil
+	}
 	tests.Sources = map[string]string{filepath.Clean(m.File): m.Source}
 	s, err := runner.Run(tests)
+	if errors.Is(err, runner.ErrNoTests) {
+		// -match selected none of these files' tests
+		r.Status = Survived
+		return r, nil
+	}
 	if err != nil {
 		return r, err
 	}
@@ -323,11 +351,14 @@ func killers(s runner.Summary) []string {
 func report(opts Options, r Result) {
 	switch r.Status {
 	case Killed:
+		if !opts.Verbose {
+			// the run stopped at the first test that failed
+			fmt.Fprintf(opts.Out, "%-12s %s\n", "[KILLED]", r.Mutant)
+			break
+		}
 		fmt.Fprintf(opts.Out, "%-12s %s  (%d %s)\n", "[KILLED]", r.Mutant, len(r.Killers), plural(len(r.Killers), "test", "tests"))
-		if opts.Verbose {
-			for _, k := range r.Killers {
-				fmt.Fprintf(opts.Out, "    caught by %s\n", k)
-			}
+		for _, k := range r.Killers {
+			fmt.Fprintf(opts.Out, "    caught by %s\n", k)
 		}
 	case Survived:
 		fmt.Fprintf(opts.Out, "%-12s %s\n", "[SURVIVED]", r.Mutant)

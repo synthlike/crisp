@@ -40,6 +40,8 @@ type Options struct {
 	// from Seed and its file and name, so that one seed reruns them all.
 	// 0 means a random seed, which Summary.Seed gives.
 	Seed uint64
+	// FailFast stops the run at the first test that fails.
+	FailFast bool
 	// Runs, if more than 0, is how many times every property test runs.
 	// Otherwise each runs as many times as its :runs says, or
 	// DefaultRuns.
@@ -138,6 +140,9 @@ func Run(opts Options) (Summary, error) {
 		}
 		if ran {
 			sum.Files++
+		}
+		if opts.FailFast && sum.Failed > 0 {
+			break
 		}
 	}
 	if sum.Passed+sum.Failed == 0 {
@@ -245,6 +250,9 @@ func runFile(opts Options, path string, sum *Summary) (ran bool, err error) {
 		if err != nil && t.Property() {
 			fmt.Fprintf(opts.Out, "  Rerun it: crisp test -seed %d -match %s %s\n", opts.Seed,
 				shellQuote("^"+regexp.QuoteMeta(t.Name)+"$"), shellQuote(name))
+		}
+		if err != nil && opts.FailFast {
+			break
 		}
 	}
 	result := "ok"

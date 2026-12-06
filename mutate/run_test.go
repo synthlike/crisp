@@ -58,16 +58,18 @@ func TestRun(t *testing.T) {
 	}
 	text := out.String()
 	// the happy path alone checks the amount, but not the refusal
-	if sum.Killed != 2 || sum.Survived != 3 || sum.Unchanged != 1 || len(sum.Survivors) != 3 {
+	if sum.Killed != 3 || sum.Survived != 3 || sum.Unchanged != 1 || len(sum.Survivors) != 3 {
 		t.Errorf("summary %+v\n%s", sum, text)
 	}
 	for _, want := range []string{
-		"Mutating 1 puzzle: 6 mutants, each tested against 1 test\n",
-		"[KILLED]     puzzles/fee.clsp:2:20  constant  10 → 11  (1 test)\n",
+		"Mutating 1 puzzle: 7 mutants, each tested against 1 test\n",
+		// without -v, a mutant's run stops at the first test it fails
+		"[KILLED]     puzzles/fee.clsp:2:20  constant  10 → 11\n",
+		"[KILLED]     puzzles/fee.clsp:4:3  branch  ",
 		"[SURVIVED]   puzzles/fee.clsp:4:7  guard  (> A FEE) → 1\n",
 		"[SURVIVED]   puzzles/fee.clsp:4:7  boundary  (> A FEE) → (> (+ A 1) FEE)\n",
 		"[SURVIVED]   puzzles/fee.clsp:6:7  raise  (x) → ()\n",
-		": 5 mutants tested, 2 killed, 3 survived; not tested: 1 compiled unchanged\n",
+		": 6 mutants tested, 3 killed, 3 survived; not tested: 1 compiled unchanged\n",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("output lacks %q:\n%s", want, text)
@@ -84,11 +86,13 @@ func TestRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sum.Killed != 5 || sum.Survived != 0 {
+	if sum.Killed != 6 || sum.Survived != 0 {
 		t.Errorf("summary %+v\n%s", sum, out.String())
 	}
 	for _, want := range []string{
 		"    caught by test/refusal.crisp: refuses the fee alone\n",
+		// with -v, every test runs, and the count is of all that fail
+		"[KILLED]     puzzles/fee.clsp:4:3  branch  ",
 		"[UNCHANGED]  puzzles/fee.clsp:3:23  constant  7 → 8\n",
 	} {
 		if !strings.Contains(out.String(), want) {
@@ -170,7 +174,7 @@ func TestRunLeavesOutVendored(t *testing.T) {
 	// test: no other test uses it, so every mutant survives
 	out.Reset()
 	sum, err = Run(Options{Root: root, Out: &out, Puzzles: []string{filepath.Join(root, "puzzles/chia")}})
-	if err != nil || sum.Puzzles != 1 || sum.Survived != 5 || !strings.Contains(out.String(), "puzzles/chia/fee.clsp") {
+	if err != nil || sum.Puzzles != 1 || sum.Survived != 6 || !strings.Contains(out.String(), "puzzles/chia/fee.clsp") {
 		t.Errorf("named: %+v, %v\n%s", sum, err, out.String())
 	}
 
@@ -205,10 +209,45 @@ func TestRunProperties(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sum.Killed != 5 || sum.Survived != 0 {
+	if sum.Killed != 6 || sum.Survived != 0 {
 		t.Errorf("summary %+v\n%s", sum, out.String())
 	}
 	if !strings.Contains(out.String(), "Property tests draw from -seed 5 for every mutant\n") {
 		t.Errorf("no seed reported:\n%s", out.String())
+	}
+}
+
+// A mutant runs only the test files that compile its puzzle, following
+// use; a file that compiles a path it builds runs for every puzzle.
+func TestRunSelectsTestFiles(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, map[string]string{
+		"puzzles/fee.clsp":     fee,
+		"puzzles/other.clsp":   "(mod (A) (if (> A 3) A (x)))",
+		"test/helpers/h.crisp": `(def fee (compile-file "puzzles/fee.clsp"))`,
+		"test/fee.crisp":       `(use "test/helpers/h.crisp")` + "\n" + refusalTests[strings.Index(refusalTests, "(test"):],
+		// compiles other.clsp, and says it ran
+		"test/other.crisp": `(def other (compile-file "puzzles/other.clsp"))
+(test "other" (print "ran other") (assert-eq (run other '(5)) (ok 5)) (assert-err (run other '(3)) (:raise _)))`,
+	})
+	d := findDeps(root, filepath.Join(root, "test/fee.crisp"))
+	if !d.compiles("puzzles/fee.clsp") || d.compiles("puzzles/other.clsp") || d.any {
+		t.Errorf("fee.crisp deps %+v", d)
+	}
+	write(t, root, map[string]string{"test/dynamic.crisp": `(def (load name) (compile-file (str "puzzles/" name)))`})
+	if d := findDeps(root, filepath.Join(root, "test/dynamic.crisp")); !d.any {
+		t.Errorf("dynamic deps %+v", d)
+	}
+	os.Remove(filepath.Join(root, "test/dynamic.crisp"))
+
+	var out bytes.Buffer
+	sum, err := Run(Options{Root: root, Out: &out, Verbose: true, Puzzles: []string{filepath.Join(root, "puzzles/other.clsp")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// other.clsp's mutants are caught by other.crisp alone: fee.crisp,
+	// which doesn't compile it, isn't run for them
+	if sum.Survived != 0 || strings.Contains(out.String(), "caught by test/fee.crisp") {
+		t.Errorf("summary %+v\n%s", sum, out.String())
 	}
 }

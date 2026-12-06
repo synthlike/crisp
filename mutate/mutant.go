@@ -11,18 +11,23 @@
 //   - boundary: (> a b) becomes (> (+ a 1) b), which is a >= b;
 //   - arithmetic: (+ a b) becomes (- a b), and (- a b) becomes (+ a b);
 //   - raise: (x ...) becomes (), so what was refused passes;
-//   - constant: (defconstant NAME n) has n+1.
+//   - constant: (defconstant NAME n) has n+1;
+//   - call: a call (f a) of a function of one parameter, defined in the
+//     puzzle, becomes a, as if f did nothing: (even n) becomes n;
+//   - branch: (if c a b) becomes (if c b a);
+//   - drop: (c a rest) becomes rest, so a list loses an item.
 //
 // A comment "; mutate: skip" on a line skips the mutants that start on
-// it, and "; mutate: skip boundary guard" only those kinds: for
-// equivalent mutants, which behave as the puzzle does, so no test can
-// catch them.
+// it, "; mutate: skip boundary guard" only those kinds, and "; mutate:
+// skip boundary (> amount 0)" only those of that form: for equivalent
+// mutants, which behave as the puzzle does, so no test can catch them.
 package mutate
 
 import (
 	"fmt"
 	"math/big"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/synthlike/crisp/lib"
@@ -35,7 +40,7 @@ type Mutant struct {
 	// Line and Col are where the change is, from 1.
 	Line, Col int
 	// Op names the kind of change: condition, guard, boundary,
-	// arithmetic, raise or constant.
+	// arithmetic, raise, constant, call, branch or drop.
 	Op string
 	// Original is the source text the change replaces, and Replacement
 	// what replaces it.
@@ -152,16 +157,61 @@ var conditionNames = func() map[string]bool {
 // which mutants leave alone.
 var paramsAt = map[string]int{"mod": 1, "defun": 2, "defun-inline": 2, "defmacro": 2, "lambda": 1}
 
-var skipComment = regexp.MustCompile(`;+\s*mutate:\s*skip\b([a-z ,]*)`)
+var skipComment = regexp.MustCompile(`;+\s*mutate:\s*skip\b([a-z ,]*)(\(.*\))?\s*$`)
 
-// skips finds the "; mutate: skip" comments of source: by line, the
-// kinds of mutant each skips, or nil for all.
-func skips(src string) map[int][]string {
-	m := map[int][]string{}
+// skip is a "; mutate: skip" comment: the kinds of mutant it skips, or
+// all if none, and the form whose mutants it skips, or all if "".
+type skip struct {
+	ops  []string
+	form string
+}
+
+func (s skip) covers(op, original string) bool {
+	if len(s.ops) > 0 && !slices.Contains(s.ops, op) {
+		return false
+	}
+	return s.form == "" || normal(original) == normal(s.form)
+}
+
+// normal is source text with its spacing made plain, for comparing forms.
+func normal(s string) string {
+	s = strings.Join(strings.Fields(s), " ")
+	return strings.ReplaceAll(strings.ReplaceAll(s, "( ", "("), " )", ")")
+}
+
+// skips finds the "; mutate: skip" comments of source, by line.
+func skips(src string) map[int]skip {
+	m := map[int]skip{}
 	for i, line := range strings.Split(src, "\n") {
 		if sm := skipComment.FindStringSubmatch(line); sm != nil {
-			m[i+1] = strings.FieldsFunc(sm[1], func(r rune) bool { return r == ' ' || r == ',' })
+			m[i+1] = skip{
+				ops:  strings.FieldsFunc(sm[1], func(r rune) bool { return r == ' ' || r == ',' }),
+				form: sm[2],
+			}
 		}
+	}
+	return m
+}
+
+// oneParam names the functions of forms with one parameter: those whose
+// calls a call mutant replaces with their argument.
+func oneParam(forms []*node) map[string]bool {
+	m := map[string]bool{}
+	var walk func(n *node)
+	walk = func(n *node) {
+		if !n.list {
+			return
+		}
+		if h := n.head(); (h == "defun" || h == "defun-inline") && len(n.kids) >= 4 &&
+			!n.kids[1].list && n.kids[2].list && len(n.kids[2].kids) == 1 {
+			m[n.kids[1].text] = true
+		}
+		for _, k := range n.kids {
+			walk(k)
+		}
+	}
+	for _, f := range forms {
+		walk(f)
 	}
 	return m
 }
@@ -174,6 +224,7 @@ func Generate(file, src string) ([]Mutant, error) {
 		return nil, fmt.Errorf("%s: %w", file, err)
 	}
 	skipped := skips(src)
+	calls := oneParam(forms)
 	var ms []Mutant
 	add := func(n *node, op, replacement string) {
 		line, col := 1, 1
@@ -184,18 +235,13 @@ func Generate(file, src string) ([]Mutant, error) {
 				col++
 			}
 		}
-		ops, skip := skipped[line]
-		if skip && len(ops) > 0 {
-			skip = false
-			for _, o := range ops {
-				skip = skip || o == op
-			}
-		}
+		original := src[n.start:n.end]
+		sk, ok := skipped[line]
 		ms = append(ms, Mutant{
 			File: file, Line: line, Col: col, Op: op,
-			Original: src[n.start:n.end], Replacement: replacement,
+			Original: original, Replacement: replacement,
 			Source:  src[:n.start] + replacement + src[n.end:],
-			Skipped: skip,
+			Skipped: ok && sk.covers(op, original),
 		})
 	}
 	text := func(n *node) string { return src[n.start:n.end] }
@@ -239,6 +285,18 @@ func Generate(file, src string) ([]Mutant, error) {
 				if v, ok := new(big.Int).SetString(n.kids[2].text, 10); ok {
 					add(n.kids[2], "constant", v.Add(v, big.NewInt(1)).String())
 				}
+			}
+		case "if":
+			if len(n.kids) == 4 && normal(text(n.kids[2])) != normal(text(n.kids[3])) {
+				add(n, "branch", fmt.Sprintf("(if %s %s %s)", text(n.kids[1]), text(n.kids[3]), text(n.kids[2])))
+			}
+		case "c":
+			if len(n.kids) == 3 {
+				add(n, "drop", text(n.kids[2]))
+			}
+		default:
+			if calls[h] && len(n.kids) == 2 {
+				add(n, "call", text(n.kids[1]))
 			}
 		}
 		skip, hasParams := paramsAt[h]
