@@ -12,6 +12,8 @@ import (
 	"io"
 	"os"
 	"regexp"
+	"strings"
+	"time"
 
 	"github.com/synthlike/crisp/build"
 	"github.com/synthlike/crisp/lang"
@@ -31,8 +33,9 @@ usage:
                                          copy puzzles from another project, such as
                                          chia_puzzles, with the include files they need
   crisp build [path...]                  compile the project's puzzles, or those in path, to out/
-  crisp test [-match re] [-v] [-seed n] [-runs n] [path...]
-                                         run the project's tests, or those in path
+  crisp test [-match re] [-v] [-seed n] [-runs n] [-w] [path...]
+                                         run the project's tests, or those in path;
+                                         -w runs them again on every change
   crisp snapshot [-check | -diff] [-tolerance pct] [-match re] [path...]
                                          record what each test costs in .crisp-snapshot,
                                          or compare the tests with it
@@ -160,6 +163,7 @@ func testCmd(args []string, stdout, stderr io.Writer) int {
 	verbose := fs.Bool("v", false, "show what passing tests print, as well as failing ones")
 	seed := fs.Uint64("seed", 0, "the seed property tests draw their values from (default: random)")
 	runs := fs.Int("runs", 0, "how many times every property test runs (default: the test's :runs, or 100)")
+	w := fs.Bool("w", false, "watch: run the tests again whenever a puzzle, include or test file changes")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -175,6 +179,10 @@ func testCmd(args []string, stdout, stderr io.Writer) int {
 			return 2
 		}
 	}
+	if *w {
+		watchTests(opts, watchEvery, interrupted(), stdout, stderr)
+		return 0
+	}
 	sum, err := runner.Run(opts)
 	if errors.Is(err, runner.ErrNoTests) {
 		fmt.Fprintln(stderr, "crisp: no tests found")
@@ -188,6 +196,25 @@ func testCmd(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+// watchEvery is how often crisp test -w looks for changes.
+var watchEvery = 300 * time.Millisecond
+
+// watchTests runs the tests, and again on each change, until stop.
+func watchTests(opts runner.Options, every time.Duration, stop <-chan struct{}, stdout, stderr io.Writer) {
+	watch(opts.Root, every, stop, func(changed []string) {
+		if changed != nil {
+			fmt.Fprintf(stdout, "\n%s changed; running the tests again\n", strings.Join(changed, ", "))
+		}
+		_, err := runner.Run(opts)
+		if errors.Is(err, runner.ErrNoTests) {
+			fmt.Fprintln(stderr, "crisp: no tests found")
+		} else if err != nil {
+			fmt.Fprintf(stderr, "crisp: %v\n", err)
+		}
+		fmt.Fprintln(stdout, "\nWatching for changes (Ctrl-C to stop)")
+	})
 }
 
 func snapshotCmd(args []string, stdout, stderr io.Writer) int {

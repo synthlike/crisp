@@ -5,7 +5,11 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
+
+	"github.com/synthlike/crisp/runner"
 )
 
 func crisp(args ...string) (int, string, string) {
@@ -148,4 +152,63 @@ func TestSnapshot(t *testing.T) {
 	if code, _, errOut := crisp("snapshot", "-check", "-diff"); code != 2 || !strings.Contains(errOut, "give one") {
 		t.Errorf("-check -diff: %d %s", code, errOut)
 	}
+}
+
+func TestWatch(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if code, _, errOut := crisp("new", "-no-git", "p"); code != 0 {
+		t.Fatal(errOut)
+	}
+	root, _ := filepath.Abs("p")
+	var out, errOut syncBuffer
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		watchTests(runner.Options{Root: root, Out: &out}, 20*time.Millisecond, stop, &out, &errOut)
+		close(done)
+	}()
+	waitFor(t, &out, "Watching for changes")
+	// a change runs the tests again, naming the file
+	time.Sleep(30 * time.Millisecond) // a later modification time
+	src, _ := os.ReadFile(filepath.Join(root, "test/counter.crisp"))
+	os.WriteFile(filepath.Join(root, "test/counter.crisp"), append(src, []byte("\n(test \"added\" (= 1 1))\n")...), 0o644)
+	waitFor(t, &out, "test/counter.crisp changed; running the tests again")
+	waitFor(t, &out, "[PASS] added")
+	// files outside the watched kinds don't
+	os.WriteFile(filepath.Join(root, "notes.txt"), []byte("x"), 0o644)
+	time.Sleep(100 * time.Millisecond)
+	if n := strings.Count(out.String(), "running the tests again"); n != 1 {
+		t.Errorf("%d reruns:\n%s", n, out.String())
+	}
+	close(stop)
+	<-done
+}
+
+// syncBuffer is a bytes.Buffer safe for a writer and a reader.
+type syncBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
+}
+
+func waitFor(t *testing.T, b *syncBuffer, text string) {
+	t.Helper()
+	for range 200 {
+		if strings.Contains(b.String(), text) {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("no %q in:\n%s", text, b.String())
 }

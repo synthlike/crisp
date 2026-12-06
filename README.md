@@ -44,7 +44,7 @@ Ran 1 test suite in 40.5ms: 3 tests passed, 0 failed (3 total tests)
 | --- | --- |
 | `crisp new <dir>` | Create a starter project. Pass `-no-git` to skip Git initialization. |
 | `crisp build [path...]` | Compile Chialisp puzzles and write their bytecode and tree hashes to `out/`. |
-| `crisp test [path...]` | Run Crisp tests. Use `-match` to filter by name or `-v` to see logs from passing tests. Use `-seed` and `-runs` for [property tests](#property-tests). |
+| `crisp test [path...]` | Run Crisp tests. Use `-match` to filter by name or `-v` to see logs from passing tests. Use `-seed` and `-runs` for [property tests](#property-tests). Use `-w` to rerun tests as files change. |
 | `crisp add -from <source> <puzzle...>` | Copy puzzles and their includes from a local folder or Git repository. [Vendoring guide](#chias-puzzles) |
 | `crisp mutate [puzzle...]` | Find small puzzle changes that your tests let through. [Mutation testing](#mutation-testing) |
 | `crisp snapshot` | Record test costs in `.crisp-snapshot` or check them in CI with `-check`. [Cost snapshots](#cost-snapshots) |
