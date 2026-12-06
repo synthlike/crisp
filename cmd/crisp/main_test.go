@@ -115,3 +115,37 @@ func TestMutate(t *testing.T) {
 		t.Errorf("mutate -match nothing: %d %q", code, errOut)
 	}
 }
+
+func TestSnapshot(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if code, _, errOut := crisp("new", "-no-git", "p"); code != 0 {
+		t.Fatal(errOut)
+	}
+	t.Chdir("p")
+	if code, _, errOut := crisp("snapshot", "-check"); code != 1 || !strings.Contains(errOut, "there is no .crisp-snapshot to compare with") {
+		t.Errorf("check without a snapshot: %d %s", code, errOut)
+	}
+	code, out, errOut := crisp("snapshot")
+	if code != 0 || !strings.Contains(out, "Wrote .crisp-snapshot: 3 entries\n") {
+		t.Fatalf("snapshot: %d\n%s%s", code, out, errOut)
+	}
+	if code, out, _ := crisp("snapshot", "-check"); code != 0 || !strings.Contains(out, "No cost changed against .crisp-snapshot") {
+		t.Errorf("check: %d\n%s", code, out)
+	}
+	// a puzzle that costs more
+	src, _ := os.ReadFile("puzzles/counter.clsp")
+	os.WriteFile("puzzles/counter.clsp", []byte(strings.Replace(string(src), "(+ COUNT 1)", "(- (+ COUNT 2) 1)", 1)), 0o644)
+	code, out, _ = crisp("snapshot", "-check")
+	if code != 1 || !strings.Contains(out, "test/counter.crisp:a spend recreates the counter with the next count (cost: 19849 → ") {
+		t.Errorf("check after a change: %d\n%s", code, out)
+	}
+	if code, out, _ := crisp("snapshot", "-diff"); code != 0 || !strings.Contains(out, "Costs that changed against") {
+		t.Errorf("diff: %d\n%s", code, out)
+	}
+	if code, _, _ := crisp("snapshot", "-check", "-tolerance", "50"); code != 0 {
+		t.Errorf("check within 50%%: %d", code)
+	}
+	if code, _, errOut := crisp("snapshot", "-check", "-diff"); code != 2 || !strings.Contains(errOut, "give one") {
+		t.Errorf("-check -diff: %d %s", code, errOut)
+	}
+}

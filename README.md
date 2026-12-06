@@ -47,6 +47,7 @@ Ran 1 test suite in 40.5ms: 3 tests passed, 0 failed (3 total tests)
 | `crisp test [path...]` | Run Crisp tests. Use `-match` to filter by name or `-v` to see logs from passing tests. Use `-seed` and `-runs` for [property tests](#property-tests). |
 | `crisp add -from <source> <puzzle...>` | Copy puzzles and their includes from a local folder or Git repository. [Vendoring guide](#chias-puzzles) |
 | `crisp mutate [puzzle...]` | Find small puzzle changes that your tests let through. [Mutation testing](#mutation-testing) |
+| `crisp snapshot` | Record test costs in `.crisp-snapshot` or check them in CI with `-check`. [Cost snapshots](#cost-snapshots) |
 | `crisp eval <code>` | Evaluate a Crisp expression from the command line. |
 
 Run `crisp help` for the command list and `crisp test -h` for test flags.
@@ -234,6 +235,69 @@ runs, overriding `:runs`, for a quick check or a long search. A passing
 property test is
 evidence, not proof: the inputs it didn't draw may still break the rule.
 
+## Cost snapshots
+
+A puzzle's cost is part of its fee, and a change that makes it cost
+more should be noticed. `crisp snapshot` runs the tests and writes each
+one's cost to `.crisp-snapshot`, a line per test, to commit with the
+project:
+
+```
+test/counter.crisp:a spend recreates the counter with the next count (cost: 19849)
+test/counter.crisp:the coin moves to the next count on chain (cost: 7879846)
+test/fee.crisp:any count (runs: 100, μ: 19565, ~: 19567)
+```
+
+`crisp snapshot -check` runs them again and exits 1 if a cost changed,
+listing what did:
+
+```
+$ crisp snapshot -check
+...
+Costs that changed against .crisp-snapshot:
+  test/counter.crisp:a spend recreates the counter with the next count (cost: 19849 → 20625, +776, +3.910%)
+  test/counter.crisp:the coin moves to the next count on chain (cost: 7879846 → 7976622, +96776, +1.228%)
+  test/fee.crisp:any count (μ: 19565 → 20352, +787, +4.022%)
+3 changed, 0 new, 0 gone
+```
+
+`-diff` shows the same without failing, and `-tolerance 2` ignores
+changes of 2% or less. Plain `crisp snapshot` rewrites the file, and
+lists what changed since the last one. With `-match` or paths, it runs
+and updates those tests only. A failing test's cost says nothing, so
+any failure means no snapshot.
+
+Property tests run with seed 1 when snapshotted, so their costs are the
+same each time, and are compared by their mean (`μ`). `-seed` and
+`-runs` change that.
+
+A simulator test's cost includes its setup: making a pool, launching a
+singleton. To snapshot the part that matters, wrap it in `measure`:
+
+```lisp
+(test "alice buys tokens with XCH"
+  (let (((s pool _ coin) (setup))
+        ((spends next) (sell-xch pool coin alice-wallet 100_000_000)))
+    (assert-eq (measure "trade" (sim/push s spends (list alice))) (ok "SUCCESS"))
+    ...))
+```
+
+The snapshot then has a line for the test, and one for the trade alone,
+keyed `test::label`:
+
+```
+test/swap.crisp:alice buys tokens with XCH (cost: 154382057)
+test/swap.crisp:alice buys tokens with XCH::trade (cost: 83375241)
+```
+
+`(cost-of expr)` gives what `expr` cost, with its value, as `(cost
+value)`, for a test that holds a puzzle to a budget:
+
+```lisp
+(match (cost-of (run puzzle solution))
+  ((cost (ok _)) (assert (< cost 50_000))))
+```
+
 ## Mutation testing
 
 Passing tests prove little if they would also pass against a broken
@@ -361,6 +425,8 @@ data around values: `` `((,CREATE_COIN ,ph ,amount) ,@more) ``.
 | `(assert c [message])` | a fault naming the condition if it's `#f` |
 | `(assert-eq actual expected)` | a fault showing both values if they differ |
 | `(assert-err expr [pattern])` | a fault unless `expr` gives an `(err e)`, whose `e` matches `pattern` |
+| `(cost-of expr)` | `expr`'s value and what it cost, as `(cost value)` |
+| `(measure "label" expr)` | `expr`'s value; what it cost goes in the [snapshot](#cost-snapshots) as `test::label` |
 
 A body evaluates its forms in order and gives the last one's value. An
 `(err ...)` from any other form is a fault, so a failing push or run
@@ -435,6 +501,7 @@ another bundle, to show it replays or doesn't.
 | `build` | Compiles a project's puzzles to `out/` |
 | `runner` | Runs test files and reports them |
 | `mutate` | Mutation testing: mutates puzzles and runs the tests against each |
+| `snapshot` | Cost snapshots: writes, reads and compares `.crisp-snapshot` |
 | `project` | Creates projects and finds their root |
 | `vendoring` | Copies puzzles from another project into one, as `crisp add` does |
 | `cmd/crisp` | The command |

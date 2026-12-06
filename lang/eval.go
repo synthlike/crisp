@@ -96,6 +96,9 @@ type Interp struct {
 	// Cost is the CLVM cost the puzzles run since it was last reset;
 	// functions that run CLVM add to it (AddCost).
 	Cost uint64
+	// Measures are the parts of the cost that measure recorded since
+	// they were last reset.
+	Measures []Measure
 	// Dir is the directory relative to which functions find files: the
 	// project root.
 	Dir string
@@ -512,6 +515,8 @@ func init() {
 		"assert":     (*Interp).assert,
 		"assert-eq":  (*Interp).assertEqual,
 		"assert-err": (*Interp).assertErr,
+		"cost-of":    (*Interp).costOf,
+		"measure":    (*Interp).measure,
 		"def": func(in *Interp, n *Node, _ *Env) (Value, error) {
 			return nil, in.errorf(n.Pos, "def belongs at the top level of a file: use let inside a function or test")
 		},

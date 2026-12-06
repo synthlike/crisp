@@ -181,3 +181,32 @@ func TestPropertyRuns(t *testing.T) {
 		}
 	}
 }
+
+func TestCostForms(t *testing.T) {
+	in := New()
+	in.Builtin("spend n", func(in *Interp, args []Value) (Value, error) {
+		n, _ := IntArg(args, 0)
+		in.AddCost(n.Uint64())
+		return args[0], nil
+	})
+	v, err := in.Load("c.crisp", `(spend 5) (list (cost-of (spend 7)) (measure "part" (spend 11)) (measure "none" 3))`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := Format(v); got != "((7 7) 11 3)" {
+		t.Errorf("got %s", got)
+	}
+	if in.Cost != 23 || len(in.Measures) != 2 || in.Measures[0] != (Measure{"part", 11}) || in.Measures[1] != (Measure{"none", 0}) {
+		t.Errorf("cost %d, measures %+v", in.Cost, in.Measures)
+	}
+	for _, tc := range []struct{ src, want string }{
+		{`(measure "part" 1)`, `measure "part" again`},
+		{`(measure part 1)`, "takes a label and an expression"},
+		{`(measure "a::b" 1)`, "can't hold ::"},
+		{`(cost-of)`, "takes one expression"},
+	} {
+		if _, err := in.Load("c.crisp", tc.src); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: %v, want %q", tc.src, err, tc.want)
+		}
+	}
+}

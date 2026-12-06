@@ -58,7 +58,26 @@ type Summary struct {
 	Seed       uint64
 	// Failures are the tests that failed.
 	Failures []Failure
+	// Results are the tests that ran, in order, failed or not.
+	Results []Result
 }
+
+// Result is a test that ran, and what it cost.
+type Result struct {
+	File, Test string
+	Passed     bool
+	// Cost is a test's cost, and Measures the parts of it that measure
+	// recorded. A property test has instead its runs' costs, and no
+	// measures.
+	Cost     uint64
+	Measures []lang.Measure
+	Property bool
+	Costs    []uint64
+}
+
+// Mean and Median are a property test's mean and median cost.
+func (r Result) Mean() uint64   { return mean(r.Costs) }
+func (r Result) Median() uint64 { return median(r.Costs) }
 
 // Failure is a test that failed, or a file that failed to load, with
 // Test empty.
@@ -195,18 +214,23 @@ func runFile(opts Options, path string, sum *Summary) (ran bool, err error) {
 	fmt.Fprintf(opts.Out, "\nRan %d %s for %s\n", len(tests), plural(len(tests), "test", "tests"), name)
 	for _, t := range tests {
 		out.Reset()
-		in.Cost = 0
+		in.Cost, in.Measures = 0, nil
 		var err error
 		cost := ""
+		res := Result{File: name, Test: t.Name, Property: t.Property()}
 		if t.Property() {
 			sum.Properties++
 			var stats lang.PropertyStats
 			stats, err = in.RunProperty(t, testSeed(opts.Seed, name, t.Name), runs(opts, t))
 			cost = costs(stats.Costs)
+			res.Costs = stats.Costs
 		} else {
 			_, err = in.RunTest(t)
 			cost = fmt.Sprintf("cost: %d", in.Cost)
+			res.Cost, res.Measures = in.Cost, in.Measures
 		}
+		res.Passed = err == nil
+		sum.Results = append(sum.Results, res)
 		if err != nil {
 			failed++
 			sum.Failures = append(sum.Failures, Failure{File: name, Test: t.Name, Err: err})
@@ -269,12 +293,25 @@ func costs(cs []uint64) string {
 	if len(cs) == 0 {
 		return "runs: 0"
 	}
+	return fmt.Sprintf("runs: %d, μ: %d, ~: %d", len(cs), mean(cs), median(cs))
+}
+
+func mean(cs []uint64) uint64 {
+	if len(cs) == 0 {
+		return 0
+	}
 	var total float64
 	for _, c := range cs {
 		total += float64(c)
 	}
-	sorted := slices.Sorted(slices.Values(cs))
-	return fmt.Sprintf("runs: %d, μ: %.0f, ~: %d", len(cs), total/float64(len(cs)), sorted[len(sorted)/2])
+	return uint64(total/float64(len(cs)) + 0.5)
+}
+
+func median(cs []uint64) uint64 {
+	if len(cs) == 0 {
+		return 0
+	}
+	return slices.Sorted(slices.Values(cs))[len(cs)/2]
 }
 
 // shellQuote quotes s for a POSIX shell, unless it needs no quotes.

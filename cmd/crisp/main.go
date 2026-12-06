@@ -1,7 +1,8 @@
 // Command crisp is a toolkit for developing Chia puzzles: crisp new
 // starts a project, crisp add copies in puzzles from another project,
-// crisp build compiles its puzzles, crisp test runs its tests, and crisp
-// mutate checks that the tests notice changes to the puzzles.
+// crisp build compiles its puzzles, crisp test runs its tests, crisp
+// snapshot records and checks what they cost, and crisp mutate checks
+// that the tests notice changes to the puzzles.
 package main
 
 import (
@@ -18,6 +19,7 @@ import (
 	"github.com/synthlike/crisp/mutate"
 	"github.com/synthlike/crisp/project"
 	"github.com/synthlike/crisp/runner"
+	"github.com/synthlike/crisp/snapshot"
 	"github.com/synthlike/crisp/vendoring"
 )
 
@@ -29,7 +31,11 @@ usage:
                                          copy puzzles from another project, such as
                                          chia_puzzles, with the include files they need
   crisp build [path...]                  compile the project's puzzles, or those in path, to out/
-  crisp test [-match re] [-v] [path...]  run the project's tests, or those in path
+  crisp test [-match re] [-v] [-seed n] [-runs n] [path...]
+                                         run the project's tests, or those in path
+  crisp snapshot [-check | -diff] [-tolerance pct] [-match re] [path...]
+                                         record what each test costs in .crisp-snapshot,
+                                         or compare the tests with it
   crisp mutate [-test path] [-match re] [-j n] [-v] [puzzle...]
                                          change the puzzles, or those given, in small ways,
                                          and report the changes no test notices
@@ -57,6 +63,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return testCmd(args[1:], stdout, stderr)
 	case "mutate":
 		return mutateCmd(args[1:], stdout, stderr)
+	case "snapshot":
+		return snapshotCmd(args[1:], stdout, stderr)
 	case "eval":
 		return evalCmd(args[1:], stdout, stderr)
 	case "help", "-h", "-help", "--help":
@@ -180,6 +188,113 @@ func testCmd(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+func snapshotCmd(args []string, stdout, stderr io.Writer) int {
+	fs := flags("snapshot", stderr)
+	check := fs.Bool("check", false, "compare the costs with .crisp-snapshot, and exit 1 if one changed")
+	diff := fs.Bool("diff", false, "show how the costs differ from .crisp-snapshot, without writing it")
+	tolerance := fs.Float64("tolerance", 0, "a change of at most this percent doesn't count")
+	match := fs.String("match", "", "run only the tests whose names match this regular expression")
+	verbose := fs.Bool("v", false, "show what passing tests print, as well as failing ones")
+	seed := fs.Uint64("seed", snapshot.Seed, "the seed property tests draw their values from")
+	runs := fs.Int("runs", 0, "how many times every property test runs (default: the test's :runs, or 100)")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if *check && *diff {
+		fmt.Fprintln(stderr, "crisp: -check and -diff both compare; give one")
+		return 2
+	}
+	root, err := project.FindRoot(".")
+	if err != nil {
+		fmt.Fprintf(stderr, "crisp: %v\n", err)
+		return 1
+	}
+	opts := runner.Options{Root: root, Paths: fs.Args(), Verbose: *verbose, Out: stdout, Seed: *seed, Runs: *runs}
+	if *match != "" {
+		if opts.Match, err = regexp.Compile(*match); err != nil {
+			fmt.Fprintf(stderr, "crisp: -match: %v\n", err)
+			return 2
+		}
+	}
+	old, err := snapshot.Read(root)
+	if err != nil {
+		fmt.Fprintf(stderr, "crisp: %v\n", err)
+		return 1
+	}
+	if old == nil && (*check || *diff) {
+		fmt.Fprintf(stderr, "crisp: there is no %s to compare with: run crisp snapshot to make one\n", snapshot.File)
+		return 1
+	}
+	sum, err := runner.Run(opts)
+	if errors.Is(err, runner.ErrNoTests) {
+		fmt.Fprintln(stderr, "crisp: no tests found")
+		return 1
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "crisp: %v\n", err)
+		return 1
+	}
+	es, err := snapshot.Entries(sum.Results)
+	if err != nil {
+		fmt.Fprintf(stderr, "crisp: %v\n", err)
+		return 1
+	}
+	some := opts.Match != nil || len(opts.Paths) > 0
+	changes := snapshot.Compare(old, es, *tolerance, some)
+	if *check || *diff {
+		report(stdout, changes, *tolerance)
+		if *check && len(changes) > 0 {
+			return 1
+		}
+		return 0
+	}
+	if some {
+		es = snapshot.Merge(old, es)
+	}
+	if err := snapshot.Write(root, es); err != nil {
+		fmt.Fprintf(stderr, "crisp: %v\n", err)
+		return 1
+	}
+	if old != nil {
+		report(stdout, changes, *tolerance)
+	}
+	fmt.Fprintf(stdout, "Wrote %s: %d %s\n", snapshot.File, len(es), plural(len(es), "entry", "entries"))
+	return 0
+}
+
+// report prints what changed against the snapshot.
+func report(w io.Writer, changes []snapshot.Change, tolerance float64) {
+	if len(changes) == 0 {
+		fmt.Fprintf(w, "\nNo cost changed against %s\n", snapshot.File)
+		return
+	}
+	within := ""
+	if tolerance > 0 {
+		within = fmt.Sprintf(" by more than %g%%", tolerance)
+	}
+	fmt.Fprintf(w, "\nCosts that changed%s against %s:\n", within, snapshot.File)
+	var changed, added, removed int
+	for _, c := range changes {
+		fmt.Fprintf(w, "  %s\n", c)
+		switch {
+		case c.Added:
+			added++
+		case c.Removed:
+			removed++
+		default:
+			changed++
+		}
+	}
+	fmt.Fprintf(w, "%d changed, %d new, %d gone\n", changed, added, removed)
+}
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
 }
 
 func mutateCmd(args []string, stdout, stderr io.Writer) int {

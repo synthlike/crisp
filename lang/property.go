@@ -121,11 +121,11 @@ func (in *Interp) RunProperty(t *Test, seed uint64, runs int) (PropertyStats, er
 		for i, g := range gens {
 			raws[i] = g.Draw(r)
 		}
-		in.Cost = 0
+		in.Cost, in.Measures = 0, nil
 		if err := in.runCase(t, gens, raws); err != nil {
 			raws, shrinks, err := in.shrink(t, gens, raws, err)
 			in.Out = out
-			in.Cost = 0
+			in.Cost, in.Measures = 0, nil
 			if again := in.runCase(t, gens, raws); again != nil {
 				err = again
 			}
@@ -177,7 +177,7 @@ func (in *Interp) shrink(t *Test, gens []*Gen, raws []any, err error) ([]any, in
 				}
 				trial := append([]any(nil), raws...)
 				trial[i] = c
-				in.Cost = 0
+				in.Cost, in.Measures = 0, nil
 				if e := in.runCase(t, gens, trial); e != nil {
 					raws, err = trial, e
 					shrinks++
