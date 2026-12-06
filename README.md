@@ -10,7 +10,7 @@ as CLVM, so puzzle outputs and solutions can go straight into assertions.
 Install Crisp with Go 1.27 or newer.
 
 ```sh
-go install github.com/synthlike/crisp/cmd/crisp@v0.1.0
+go install github.com/synthlike/crisp/cmd/crisp@v0.2.0
 ```
 
 Make sure your Go binary directory is on your `PATH`. It defaults to
@@ -44,7 +44,7 @@ Ran 1 test suite in 40.5ms: 3 tests passed, 0 failed (3 total tests)
 | --- | --- |
 | `crisp new <dir>` | Create a starter project. Pass `-no-git` to skip Git initialization. |
 | `crisp build [path...]` | Compile Chialisp puzzles and write their bytecode and tree hashes to `out/`. |
-| `crisp test [path...]` | Run Crisp tests. Use `-match` to filter by name or `-v` to see logs from passing tests. Use `-seed` and `-runs` for [property tests](#property-tests). Use `-w` to rerun tests as files change. |
+| `crisp test [path...]` | Run Crisp tests. Use `-match` to filter by name or `-v` to see logs from passing tests. |
 | `crisp add -from <source> <puzzle...>` | Copy puzzles and their includes from a local folder or Git repository. [Vendoring guide](#chias-puzzles) |
 | `crisp mutate [puzzle...]` | Find small puzzle changes that your tests let through. [Mutation testing](#mutation-testing) |
 | `crisp snapshot` | Record test costs in `.crisp-snapshot` or check them in CI with `-check`. [Cost snapshots](#cost-snapshots) |
@@ -53,6 +53,20 @@ Ran 1 test suite in 40.5ms: 3 tests passed, 0 failed (3 total tests)
 
 Run `crisp help` for the command list and `crisp test -h` for test flags.
 A failed build or test, or a surviving mutant, gives a nonzero exit status.
+
+## What's new in v0.2.0
+
+- Run tests continuously with `crisp test -w`. Crisp reruns the suite when
+  you edit a puzzle, include, test file, or `crisp.toml`. Press Ctrl-C to stop.
+- Use [property tests](#property-tests) to generate inputs and shrink
+  failures to simpler examples. The runner prints a command to reproduce
+  the failure with the same seed.
+- Run `crisp snapshot` to save a cost baseline, then `crisp snapshot -check`
+  to catch regressions. Use `measure` to track the cost of a single
+  operation, such as a spend inside a larger test.
+- Run `crisp fmt` to normalize indentation, or `crisp fmt -check` in CI.
+- Mutation testing also tries bypassing single-argument helper calls,
+  reversing branches, and dropping items from constructed lists.
 
 ## Project layout
 
@@ -72,10 +86,9 @@ project ignores `out/` in Git.
 
 ## Chia's puzzles
 
-A project that uses chia's puzzles, such as the singleton top layer or
-CATs, needs them compiled exactly as chia deploys them, or every puzzle
-hash is wrong. `crisp add` copies them from chia_puzzles, or any
-project laid out like it, given as a folder or a git URL:
+Puzzles such as the singleton top layer and CATs need to compile to
+the same program Chia deploys so their tree hashes match. `crisp add`
+can copy them from a local checkout or a Git URL.
 
 ```sh
 crisp add -from ~/src/chia_puzzles settlement_payments cat_v2
@@ -119,7 +132,11 @@ left as it was. `test/vendored.crisp` is generated from it, a test per
 puzzle that it still compiles to that hash, so a copy that drifts or a
 compiler that changes fails a test.
 
-## A test file
+## Write a test
+
+The first test below checks the conditions returned by the puzzle. The
+second mints a coin and checks the simulator's rejection of an invalid
+spend. Save your own tests under `test/` and run `crisp test`.
 
 ```lisp
 (def counter-mod (compile-file "puzzles/counter.clsp"))
@@ -138,6 +155,9 @@ compiler that changes fails a test.
     (assert-err (sim/push s (list (coin/spend coin (counter 0) '(999))))
                 (:mempool "ASSERT_MY_AMOUNT_FAILED"))))
 ```
+
+The reported cost includes direct CLVM execution and the full cost of
+bundles the simulator accepts, including bytes and conditions.
 
 A test passes if its body finishes without a fault, and its value is
 neither `#f` nor an `(err ...)`. Each file runs in its own interpreter,
