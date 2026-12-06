@@ -96,6 +96,7 @@ func boolArg(args []Value, i int) (Bool, error) {
 }
 
 func installCore(in *Interp) {
+	installGen(in)
 	arith := func(name string, unit int64, op func(a, b *big.Int) *big.Int) {
 		in.Builtin(name+" numbers...", func(_ *Interp, args []Value) (Value, error) {
 			acc := big.NewInt(unit)

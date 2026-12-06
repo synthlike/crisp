@@ -150,6 +150,8 @@ func testCmd(args []string, stdout, stderr io.Writer) int {
 	fs := flags("test", stderr)
 	match := fs.String("match", "", "run only the tests whose names match this regular expression")
 	verbose := fs.Bool("v", false, "show what passing tests print, as well as failing ones")
+	seed := fs.Uint64("seed", 0, "the seed property tests draw their values from (default: random)")
+	runs := fs.Int("runs", runner.DefaultRuns, "how many times each property test runs")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -158,7 +160,7 @@ func testCmd(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "crisp: %v\n", err)
 		return 1
 	}
-	opts := runner.Options{Root: root, Paths: fs.Args(), Verbose: *verbose, Out: stdout}
+	opts := runner.Options{Root: root, Paths: fs.Args(), Verbose: *verbose, Out: stdout, Seed: *seed, Runs: *runs}
 	if *match != "" {
 		if opts.Match, err = regexp.Compile(*match); err != nil {
 			fmt.Fprintf(stderr, "crisp: -match: %v\n", err)
@@ -190,6 +192,8 @@ func mutateCmd(args []string, stdout, stderr io.Writer) int {
 	match := fs.String("match", "", "run only the tests whose names match this regular expression")
 	workers := fs.Int("j", 0, "how many mutants to test at once (default: one per CPU)")
 	verbose := fs.Bool("v", false, "list the tests that catch each mutant, and the mutants skipped")
+	seed := fs.Uint64("seed", 0, "the seed property tests draw their values from, for every mutant (default: random)")
+	runs := fs.Int("runs", runner.DefaultRuns, "how many times each property test runs")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -198,7 +202,7 @@ func mutateCmd(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "crisp: %v\n", err)
 		return 1
 	}
-	opts := mutate.Options{Root: root, Puzzles: fs.Args(), Tests: tests, Workers: *workers, Verbose: *verbose, Out: stdout}
+	opts := mutate.Options{Root: root, Puzzles: fs.Args(), Tests: tests, Workers: *workers, Verbose: *verbose, Out: stdout, Seed: *seed, Runs: *runs}
 	if *match != "" {
 		if opts.Match, err = regexp.Compile(*match); err != nil {
 			fmt.Fprintf(stderr, "crisp: -match: %v\n", err)

@@ -2,6 +2,7 @@ package lib
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"strings"
 	"testing"
@@ -148,5 +149,25 @@ func TestPuzzleAndSolution(t *testing.T) {
 (sim/farm s)
 (assert-eq (sim/puzzle-and-solution s coin) spend)`); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestKeyGen(t *testing.T) {
+	in := newInterp(t)
+	v, err := in.Load("k.crisp", `(list (bls/secret-key "alice") (bls/secret-key 0x01) (gen/key))`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := lang.Format(v); got != `(#<secret-key "alice"> #<secret-key 0x01> #<generator (gen/key)>)` {
+		t.Errorf("got %s", got)
+	}
+	// a key gen/key draws is the key of its seed, and shrinks to key 0
+	if _, err := in.Load("k.crisp", `(test-property "keys" ((k (gen/key))) (= (bls/public-key k) 0))`); err != nil {
+		t.Fatal(err)
+	}
+	_, err = in.RunProperty(in.Tests[len(in.Tests)-1], 1, 10)
+	var pe *lang.PropertyError
+	if !errors.As(err, &pe) || pe.Inputs[0] != "k = #<secret-key 0>" {
+		t.Errorf("error %v", err)
 	}
 }

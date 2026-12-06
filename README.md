@@ -44,7 +44,7 @@ Ran 1 test suite in 40.5ms: 3 tests passed, 0 failed (3 total tests)
 | --- | --- |
 | `crisp new <dir>` | Create a starter project. Pass `-no-git` to skip Git initialization. |
 | `crisp build [path...]` | Compile Chialisp puzzles and write their bytecode and tree hashes to `out/`. |
-| `crisp test [path...]` | Run Crisp tests. Use `-match` to filter by name or `-v` to see logs from passing tests. |
+| `crisp test [path...]` | Run Crisp tests. Use `-match` to filter by name or `-v` to see logs from passing tests. Use `-seed` and `-runs` for [property tests](#property-tests). |
 | `crisp add -from <source> <puzzle...>` | Copy puzzles and their includes from a local folder or Git repository. [Vendoring guide](#chias-puzzles) |
 | `crisp mutate [puzzle...]` | Find small puzzle changes that your tests let through. [Mutation testing](#mutation-testing) |
 | `crisp eval <code>` | Evaluate a Crisp expression from the command line. |
@@ -70,9 +70,10 @@ project ignores `out/` in Git.
 
 ## Chia's puzzles
 
-Puzzles such as the singleton top layer and CATs need to compile to
-the same program Chia deploys so their tree hashes match. `crisp add`
-can copy them from a local checkout or a Git URL.
+A project that uses chia's puzzles, such as the singleton top layer or
+CATs, needs them compiled exactly as chia deploys them, or every puzzle
+hash is wrong. `crisp add` copies them from chia_puzzles, or any
+project laid out like it, given as a folder or a git URL:
 
 ```sh
 crisp add -from ~/src/chia_puzzles settlement_payments cat_v2
@@ -116,11 +117,7 @@ left as it was. `test/vendored.crisp` is generated from it, a test per
 puzzle that it still compiles to that hash, so a copy that drifts or a
 compiler that changes fails a test.
 
-## Write a test
-
-The first test below checks the conditions returned by the puzzle. The
-second mints a coin and checks the simulator's rejection of an invalid
-spend. Save your own tests under `test/` and run `crisp test`.
+## A test file
 
 ```lisp
 (def counter-mod (compile-file "puzzles/counter.clsp"))
@@ -139,9 +136,6 @@ spend. Save your own tests under `test/` and run `crisp test`.
     (assert-err (sim/push s (list (coin/spend coin (counter 0) '(999))))
                 (:mempool "ASSERT_MY_AMOUNT_FAILED"))))
 ```
-
-The reported cost includes direct CLVM execution and the full cost of
-bundles the simulator accepts, including bytes and conditions.
 
 A test passes if its body finishes without a fault, and its value is
 neither `#f` nor an `(err ...)`. Each file runs in its own interpreter,
@@ -163,6 +157,78 @@ from its path in the project:
 A file is loaded once however many files use it, and a file that's used
 can't hold tests. Helpers can live in `test/`: `crisp test` loads every
 file there, but reports only those with tests.
+
+## Property tests
+
+A test checks the inputs it was written with. A **property test** states
+a rule for every input in a range, and crisp looks for one that breaks
+it: it runs the body 100 times, each time with new values that
+**generators** draw.
+
+```lisp
+(test-property "a claim needs the secret, whatever is guessed"
+    ((guess (gen/one-of SECRET () (gen/bytes 32) (gen/bytes 0 40)))
+     (amount (gen/int 1 1xch)))
+  (let ((pays `((,CREATE_COIN ,(wallet-ph bob) ,amount))))
+    (cond ((= guess SECRET)
+           (assert (ok? (run puzzle (list guess pays)))))
+          ; no secret at all isn't a guess: it's the sender's refund
+          ((nil? guess)
+           (assert-eq (run puzzle (list guess pays))
+                      (ok `((,ASSERT_SECONDS_ABSOLUTE ,TIMEOUT)
+                            (,AGG_SIG_ME ,(bls/public-key alice) ,(tree-hash pays))
+                            ,@pays))))
+          (else
+           (assert-err (run puzzle (list guess pays)) (:raise _))))))
+```
+
+Each binding is a pattern, as `let` takes, and a generator. A passing
+property test reports its runs and their mean and median cost:
+
+```
+[PASS] a claim needs the secret, whatever is guessed (runs: 100, μ: 10132, ~: 15499)
+```
+
+The `nil?` arm wasn't in the first version, which said every guess
+but the secret is refused. Its 88th run drew `()`, which shrank to
+`guess = (), amount = 1`: the solution of a refund.
+
+When a run fails, crisp **shrinks** its inputs: it tries simpler values,
+one binding at a time, and keeps each that still fails, until none
+does. It reports the inputs it ends with, runs the test once more with
+them to show what it prints, and gives the command that reruns it:
+
+```
+[FAIL] small amounts
+    falsified after 1 run, shrunk in 34 steps:
+        amount = 1000
+    test/fee.crisp:2:3: assertion failed: (< amount 1000)
+  Rerun it: crisp test -seed 42 -match '^small amounts$' test/fee.crisp
+```
+
+What it shrinks to is the simplest case it finds, not always the
+simplest there is: it changes one value at a time, so `(a b) = (61 89)`
+can fail `(< (+ a b) 150)` with no single step that keeps it failing.
+
+| Generator | Draws | Shrinks toward |
+| --- | --- | --- |
+| `(gen/int lo hi)` | integers from `lo` to `hi`, more often `lo`, `hi`, their neighbours and 0 | 0, or the end nearer 0 |
+| `(gen/bytes n)`, `(gen/bytes min max)` | atoms of `n` bytes, or `min` to `max`, now and then all `0x00` or `0xff` | fewer bytes, all zero |
+| `(gen/list g [min max])` | lists of what `g` draws, 0 to 10 long by default | fewer items, then simpler ones |
+| `(gen/one-of x...)` | one of the values, or a draw from the generators among them | the first |
+| `(gen/map f g)` | what `g` draws, given to `f` | as `g` does |
+| `(gen/key)` | secret keys, as `bls/secret-key` makes them from the numbers 0 to 2³²-1 | the key of seed 0 |
+
+A sequence of actions is a list too, so one property can check a rule
+across histories: draw a list of actions with `gen/list` and `gen/one-of`,
+apply them in order, and check the rule after each. A failing history
+shrinks to fewer actions first.
+
+Each run of `crisp test` draws from a random seed, and each test from
+that seed, its file and its name, so `-seed` reruns every property test
+as it ran, and adding a test doesn't change what the others draw.
+`-runs` sets how many times each runs. A passing property test is
+evidence, not proof: the inputs it didn't draw may still break the rule.
 
 ## Mutation testing
 
@@ -213,6 +279,9 @@ The tests must pass before anything is mutated. Mutants are tested in
 parallel (`-j` sets how many at once) and reported in source order.
 A mutant that doesn't compile, or compiles to the same program (an
 unused constant, say), isn't tested; `-v` lists those too.
+Property tests draw from one seed, random unless `-seed` gives it, for
+the tests' first run and every mutant, so a mutant isn't killed or
+spared by what happened to be drawn for it; mutate prints the seed.
 
 Some mutants can't be caught, because they behave just as the puzzle
 does: an **equivalent mutant**. If `(> amount 0)` is followed by a
@@ -278,6 +347,7 @@ data around values: `` `((,CREATE_COIN ,ph ,amount) ,@more) ``.
 | --- | --- |
 | `(def name value)`, `(def (name params...) body...)` | a global name or function, at the top level of a file |
 | `(test "name" body...)` | a test, at the top level |
+| `(test-property "name" ((pattern generator) ...) body...)` | a [property test](#property-tests), at the top level |
 | `(use "path")` | the definitions of the file at path, from the project root, at the top level |
 | `(fn (params...) body...)` | a function; `(fn (a . rest) ...)` takes the rest as a list, `(fn args ...)` all of them |
 | `(let ((pattern value) ...) body...)` | names, bound in order |
@@ -331,7 +401,8 @@ atom functions have CLVM's operator names.
 | CLVM | `run` (`(ok output)`, `(err (:raise value))` for `(x value)`, `(err (:clvm "message"))` for other failures, as the mempool runs puzzles; the test's cost counts what it spent, even when it fails), `cost`, `curry`, `uncurry` (`(program arguments)` of a curried program), `tree-hash`, `serialize`, `deserialize` |
 | Conditions | each opcode by name: `CREATE_COIN`, `AGG_SIG_ME`, `ASSERT_MY_AMOUNT`, `SEND_MESSAGE`... |
 | Coins | a coin is `(parent-id puzzle-hash amount)`; `coin/id`, `coin/spend` (a spend: `(coin puzzle solution)`) |
-| BLS | `bls/secret-key` (a test key from a seed), `bls/public-key`, `bls/sign`, `bls/aggregate` (signatures into one) |
+| Generators | `gen/int gen/bytes gen/list gen/one-of gen/map gen/key`, for [property tests](#property-tests) |
+| BLS | `bls/secret-key` (a test key from a seed, which prints as `#<secret-key "alice">`), `bls/public-key`, `bls/sign`, `bls/aggregate` (signatures into one) |
 | Standard wallet | `standard/puzzle` (the standard wallet puzzle of a public key), `standard/solution` (a solution that outputs the conditions given) |
 | Simulator | `sim/new`, `sim/mint`, `sim/push`, `sim/sign`, `sim/push-signed`, `sim/farm` (optionally after some seconds), `sim/coins` (unspent, by puzzle hash), `sim/spent?`, `sim/puzzle-and-solution` (a coin's spend, read back from a block, or `()`), `sim/height`, `sim/time` |
 

@@ -42,6 +42,11 @@ type Options struct {
 	// that were skipped.
 	Verbose bool
 	Out     io.Writer
+	// Seed and Runs are for property tests, as runner.Options has them.
+	// One seed, random if 0, is used for every mutant, so that whether a
+	// mutant is killed doesn't depend on which values were drawn for it.
+	Seed uint64
+	Runs int
 }
 
 // Status is what testing a mutant found.
@@ -123,7 +128,10 @@ func Run(opts Options) (Summary, error) {
 			return sum, runner.ErrNoTests
 		}
 	}
-	tests := runner.Options{Root: opts.Root, Paths: testPaths, Match: opts.Match, Out: io.Discard}
+	if opts.Seed == 0 {
+		opts.Seed = runner.NewSeed()
+	}
+	tests := runner.Options{Root: opts.Root, Paths: testPaths, Match: opts.Match, Out: io.Discard, Seed: opts.Seed, Runs: opts.Runs}
 	base, err := runner.Run(tests)
 	if err != nil {
 		return sum, err
@@ -191,6 +199,9 @@ func Run(opts Options) (Summary, error) {
 	}
 	fmt.Fprintf(opts.Out, "Mutating %d %s: %d mutants, each tested against %d %s\n\n",
 		len(files), plural(len(files), "puzzle", "puzzles"), len(mutants), base.Passed, plural(base.Passed, "test", "tests"))
+	if base.Properties > 0 {
+		fmt.Fprintf(opts.Out, "Property tests draw from -seed %d for every mutant\n\n", opts.Seed)
+	}
 
 	results := make([]Result, len(mutants))
 	done := make([]chan struct{}, len(mutants))

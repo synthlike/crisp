@@ -67,6 +67,12 @@ type Object interface {
 	TypeName() string
 }
 
+// Describer is an Object that says which one it is, as it prints:
+// #<type description>.
+type Describer interface {
+	Describe() string
+}
+
 // Int is the atom of n, printed as a number.
 func Int(n *big.Int) Atom { return Atom{Bytes: clvm.NumberToBytes(n), Hint: HintInt} }
 

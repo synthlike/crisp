@@ -70,7 +70,11 @@ func format(sb *strings.Builder, v Value, quote bool) {
 			sb.WriteString("#<fn>")
 		}
 	case Object:
-		sb.WriteString("#<" + x.TypeName() + ">")
+		if d, ok := x.(Describer); ok && d.Describe() != "" {
+			sb.WriteString("#<" + x.TypeName() + " " + d.Describe() + ">")
+		} else {
+			sb.WriteString("#<" + x.TypeName() + ">")
+		}
 	default:
 		sb.WriteString("#<?>")
 	}

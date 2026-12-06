@@ -15,9 +15,15 @@ import (
 )
 
 // SecretKey is a BLS secret key, a host value: its public key is an atom.
-type SecretKey struct{ Key bls.SecretKey }
+// Seed is the seed bls/secret-key made it from, as it prints, so that
+// the key prints as #<secret-key "alice">.
+type SecretKey struct {
+	Key  bls.SecretKey
+	Seed string
+}
 
-func (SecretKey) TypeName() string { return "secret-key" }
+func (SecretKey) TypeName() string   { return "secret-key" }
+func (k SecretKey) Describe() string { return k.Seed }
 
 // CoinValue is c as crisp sees a coin: (parent-id puzzle-hash amount).
 func CoinValue(c chia.Coin) lang.Value {
@@ -158,9 +164,15 @@ func installChia(in *lang.Interp) {
 		if err != nil {
 			return nil, err
 		}
-		h := sha256.Sum256(append([]byte("crisp test key "), seed.Bytes...))
-		sk, err := bls.KeyGen(h[:])
-		return SecretKey{sk}, err
+		return testKey(seed)
+	})
+	keyFn := in.Globals
+	in.Builtin("gen/key", func(_ *lang.Interp, _ []lang.Value) (lang.Value, error) {
+		// keys from the seeds 0 to 2^32-1, shrinking toward 0
+		f, _ := keyFn.Lookup("bls/secret-key")
+		g := lang.MapGen(f.(*lang.Func), lang.IntGen(big.NewInt(0), big.NewInt(1<<32-1)))
+		g.Desc = "(gen/key)"
+		return g, nil
 	})
 	in.Builtin("bls/public-key secret-key", func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
 		sk, err := secretKeyArg(args, 0)
@@ -207,4 +219,11 @@ func installChia(in *lang.Interp) {
 		// (() (q . conditions) ()): the delegated puzzle returns them
 		return lang.List(lang.Nil, &lang.Pair{First: lang.Atom{Bytes: []byte{1}}, Rest: args[0]}, lang.Nil), nil
 	})
+}
+
+// testKey is the secret key bls/secret-key makes from seed.
+func testKey(seed lang.Atom) (lang.Value, error) {
+	h := sha256.Sum256(append([]byte("crisp test key "), seed.Bytes...))
+	sk, err := bls.KeyGen(h[:])
+	return SecretKey{Key: sk, Seed: lang.Format(seed)}, err
 }

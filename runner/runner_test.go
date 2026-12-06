@@ -153,3 +153,36 @@ func TestUse(t *testing.T) {
 		t.Errorf("summary %+v, output:\n%s", sum, out.String())
 	}
 }
+
+func TestProperties(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, map[string]string{
+		"test/p.crisp": `
+(test-property "commutes" ((a (gen/int 0 9)) (b (gen/int 0 9))) (= (+ a b) (+ b a)))
+(test-property "alice's small" ((x (gen/int 0 1_000_000))) (print "x" x) (< x 1000))
+`,
+	})
+	var out bytes.Buffer
+	sum, err := Run(Options{Root: root, Out: &out, Seed: 99, Runs: 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if counts(sum) != [3]int{1, 1, 1} || sum.Properties != 2 || sum.Seed != 99 {
+		t.Errorf("summary %+v", sum)
+	}
+	text := out.String()
+	for _, want := range []string{
+		"[PASS] commutes (runs: 20, μ: 0, ~: 0)\n",
+		"[FAIL] alice's small\n    falsified after ",
+		"        x = 1000\n    test/p.crisp:3:1: the test returned #f\n  Logs:\n    x 1000\n" +
+			`  Rerun it: crisp test -seed 99 -match '^alice'\''s small$' test/p.crisp` + "\n",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("output lacks %q:\n%s", want, text)
+		}
+	}
+	// no seed: a random one, reported
+	if sum, _ := Run(Options{Root: root, Out: &out}); sum.Seed == 0 {
+		t.Error("no seed chosen")
+	}
+}

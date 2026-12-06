@@ -188,3 +188,27 @@ func TestRunLeavesOutVendored(t *testing.T) {
 		t.Errorf("all vendored: %v", err)
 	}
 }
+
+// TestRunProperties: property tests alone kill every mutant of fee, and
+// all of them draw from one seed.
+func TestRunProperties(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, map[string]string{"puzzles/fee.clsp": fee, "test/props.crisp": `
+(def fee (compile-file "puzzles/fee.clsp"))
+(test-property "pays what is over the fee" ((a (gen/int 11 1000)))
+  (assert-eq (run fee (list a)) (ok (list (list 51 0x00 (- a 10))))))
+(test-property "refuses the fee or less" ((a (gen/int 0 10)))
+  (assert-err (run fee (list a)) (:raise _)))
+`})
+	var out bytes.Buffer
+	sum, err := Run(Options{Root: root, Out: &out, Seed: 5, Runs: 30})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum.Killed != 5 || sum.Survived != 0 {
+		t.Errorf("summary %+v\n%s", sum, out.String())
+	}
+	if !strings.Contains(out.String(), "Property tests draw from -seed 5 for every mutant\n") {
+		t.Errorf("no seed reported:\n%s", out.String())
+	}
+}

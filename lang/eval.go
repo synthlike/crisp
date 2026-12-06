@@ -69,12 +69,19 @@ func (e *Env) Lookup(name string) (Value, bool) {
 // Set binds name in e.
 func (e *Env) Set(name string, v Value) { e.vars[name] = v }
 
-// Test is a test a file declares with (test "name" body...).
+// Test is a test a file declares with (test "name" body...), or a
+// property test, with (test-property "name" (bindings...) body...).
 type Test struct {
 	Name string
 	Pos  Pos
 	Body []*Node
+	// Bindings are a property test's: its body runs with values they
+	// draw (see RunProperty).
+	Bindings []Binding
 }
+
+// Property reports whether t is a property test.
+func (t *Test) Property() bool { return len(t.Bindings) > 0 }
 
 // Interp evaluates crisp. It is not safe for concurrent use.
 type Interp struct {
@@ -187,11 +194,15 @@ func (in *Interp) load(file, src string) (Value, error) {
 				return nil, err
 			}
 			last = Nil
-		case "test":
+		case "test", "test-property":
 			if n := len(in.loading); n > 1 {
 				return nil, in.errorf(f.Pos, "%s uses %s, so it can't hold tests: they would run in every file that uses it", in.loading[n-2], file)
 			}
-			if err := in.declareTest(f); err != nil {
+			declare := in.declareTest
+			if f.Head() == "test-property" {
+				declare = in.declareProperty
+			}
+			if err := declare(f); err != nil {
 				return nil, err
 			}
 			last = Nil
@@ -254,22 +265,32 @@ func (in *Interp) use(f *Node) error {
 // RunTest evaluates a test's body. The test passes if it returns without
 // a fault, and its value is neither #f nor an (err ...); the error says
 // why it failed.
+// A property test is run with RunProperty.
 func (in *Interp) RunTest(t *Test) (Value, error) {
+	if t.Property() {
+		return nil, in.errorf(t.Pos, "%q is a property test: run it with RunProperty", t.Name)
+	}
 	v, err := in.body(t.Body, NewEnv(in.Globals))
 	if err != nil {
 		return nil, err
 	}
+	return v, in.check(t, v)
+}
+
+// check is the error for a test that returned v: nil unless v is #f or
+// an (err ...).
+func (in *Interp) check(t *Test, v Value) error {
 	switch x := v.(type) {
 	case Bool:
 		if !x {
-			return v, in.errorf(t.Pos, "the test returned #f")
+			return in.errorf(t.Pos, "the test returned #f")
 		}
 	case *Result:
 		if !x.Ok {
-			return v, in.errorf(t.Pos, "the test returned %s", Format(x))
+			return in.errorf(t.Pos, "the test returned %s", Format(x))
 		}
 	}
-	return v, nil
+	return nil
 }
 
 func (in *Interp) def(f *Node) error {
@@ -496,6 +517,9 @@ func init() {
 		},
 		"use": func(in *Interp, n *Node, _ *Env) (Value, error) {
 			return nil, in.errorf(n.Pos, "use belongs at the top level of a file")
+		},
+		"test-property": func(in *Interp, n *Node, _ *Env) (Value, error) {
+			return nil, in.errorf(n.Pos, "test-property belongs at the top level of a file")
 		},
 	}
 }

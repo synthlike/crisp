@@ -3,8 +3,11 @@ package runner
 
 import (
 	"bytes"
+	crand "crypto/rand"
+	"encoding/binary"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"io"
 	"io/fs"
 	"os"
@@ -33,11 +36,25 @@ type Options struct {
 	// Sources replace the puzzle files the tests compile (see
 	// lang.Interp.Sources).
 	Sources map[string]string
+	// Seed is where property tests' values come from: each test draws
+	// from Seed and its file and name, so that one seed reruns them all.
+	// 0 means a random seed, which Summary.Seed gives.
+	Seed uint64
+	// Runs is how many times each property test runs; 0 means
+	// DefaultRuns.
+	Runs int
 }
+
+// DefaultRuns is how many times a property test runs by default.
+const DefaultRuns = 100
 
 // Summary counts the tests run.
 type Summary struct {
 	Files, Passed, Failed int
+	// Properties counts the property tests run, and Seed is the seed
+	// they ran with.
+	Properties int
+	Seed       uint64
 	// Failures are the tests that failed.
 	Failures []Failure
 }
@@ -90,7 +107,13 @@ func Run(opts Options) (Summary, error) {
 		return Summary{}, err
 	}
 	start := time.Now()
-	var sum Summary
+	if opts.Seed == 0 {
+		opts.Seed = NewSeed()
+	}
+	if opts.Runs <= 0 {
+		opts.Runs = DefaultRuns
+	}
+	sum := Summary{Seed: opts.Seed}
 	for _, f := range files {
 		ran, err := runFile(opts, f, &sum)
 		if err != nil {
@@ -175,17 +198,31 @@ func runFile(opts Options, path string, sum *Summary) (ran bool, err error) {
 	for _, t := range tests {
 		out.Reset()
 		in.Cost = 0
-		_, err := in.RunTest(t)
+		var err error
+		cost := ""
+		if t.Property() {
+			sum.Properties++
+			var stats lang.PropertyStats
+			stats, err = in.RunProperty(t, testSeed(opts.Seed, name, t.Name), opts.Runs)
+			cost = costs(stats.Costs)
+		} else {
+			_, err = in.RunTest(t)
+			cost = fmt.Sprintf("cost: %d", in.Cost)
+		}
 		if err != nil {
 			failed++
 			sum.Failures = append(sum.Failures, Failure{File: name, Test: t.Name, Err: err})
 			fmt.Fprintf(opts.Out, "[FAIL] %s\n%s\n", t.Name, indent(err.Error()))
 		} else {
 			passed++
-			fmt.Fprintf(opts.Out, "[PASS] %s (cost: %d)\n", t.Name, in.Cost)
+			fmt.Fprintf(opts.Out, "[PASS] %s (%s)\n", t.Name, cost)
 		}
 		if out.Len() > 0 && (err != nil || opts.Verbose) {
 			fmt.Fprintf(opts.Out, "  Logs:\n%s\n", indent(out.String()))
+		}
+		if err != nil && t.Property() {
+			fmt.Fprintf(opts.Out, "  Rerun it: crisp test -seed %d -match %s %s\n", opts.Seed,
+				shellQuote("^"+regexp.QuoteMeta(t.Name)+"$"), shellQuote(name))
 		}
 	}
 	result := "ok"
@@ -196,4 +233,45 @@ func runFile(opts Options, path string, sum *Summary) (ran bool, err error) {
 	sum.Passed += passed
 	sum.Failed += failed
 	return true, nil
+}
+
+// NewSeed is a random seed for property tests, never 0.
+func NewSeed() uint64 {
+	var b [8]byte
+	for {
+		crand.Read(b[:])
+		if s := binary.LittleEndian.Uint64(b[:]); s != 0 {
+			return s
+		}
+	}
+}
+
+// testSeed is the seed of the test name in file, from the run's seed.
+func testSeed(seed uint64, file, name string) uint64 {
+	h := fnv.New64a()
+	binary.Write(h, binary.LittleEndian, seed)
+	h.Write([]byte(file + "\x00" + name))
+	return h.Sum64()
+}
+
+// costs reports a property test's runs and their mean and median cost,
+// as forge does: (runs: 100, μ: 1234, ~: 1200).
+func costs(cs []uint64) string {
+	if len(cs) == 0 {
+		return "runs: 0"
+	}
+	var total float64
+	for _, c := range cs {
+		total += float64(c)
+	}
+	sorted := slices.Sorted(slices.Values(cs))
+	return fmt.Sprintf("runs: %d, μ: %.0f, ~: %d", len(cs), total/float64(len(cs)), sorted[len(sorted)/2])
+}
+
+// shellQuote quotes s for a POSIX shell, unless it needs no quotes.
+func shellQuote(s string) string {
+	if s != "" && strings.Trim(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-./") == "" {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
