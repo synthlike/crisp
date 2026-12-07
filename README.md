@@ -21,7 +21,7 @@ puzzles cost. It can also run the same code against testnet or mainnet.
 You need Go 1.27 or newer.
 
 ```sh
-go install github.com/synthlike/crisp/cmd/crisp@v0.2.0
+go install github.com/synthlike/crisp/cmd/crisp@v0.3.0
 ```
 
 The binary goes in `$(go env GOPATH)/bin` unless `GOBIN` is set. Put
