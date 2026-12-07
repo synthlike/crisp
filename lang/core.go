@@ -222,7 +222,7 @@ func installCore(in *Interp) {
 				return 0, err
 			}
 			if !n.IsInt64() || n.Int64() < 0 || n.Int64() > int64(len(a.Bytes)) {
-				return 0, ArgErr(i, fmt.Errorf("%s is outside the atom, of %d bytes", n, len(a.Bytes)))
+				return 0, ArgErr(i, fmt.Errorf("%s is outside the atom, of %d %s", n, len(a.Bytes), plural(len(a.Bytes), "byte", "bytes")))
 			}
 			return int(n.Int64()), nil
 		}
@@ -335,7 +335,7 @@ func installCore(in *Interp) {
 			return nil, err
 		}
 		if !n.IsInt64() || n.Int64() < 0 || n.Int64() >= int64(len(items)) {
-			return nil, ArgErr(1, fmt.Errorf("%s is outside the list, of %d elements", n, len(items)))
+			return nil, ArgErr(1, fmt.Errorf("%s is outside the list, of %d %s", n, len(items), plural(len(items), "item", "items")))
 		}
 		return items[n.Int64()], nil
 	})

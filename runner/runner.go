@@ -148,8 +148,10 @@ func Run(opts Options) (Summary, error) {
 	if sum.Passed+sum.Failed == 0 {
 		return sum, ErrNoTests
 	}
-	fmt.Fprintf(opts.Out, "\nRan %d test %s in %s: %d tests passed, %d failed (%d total tests)\n",
-		sum.Files, plural(sum.Files, "suite", "suites"), elapsed(start), sum.Passed, sum.Failed, sum.Passed+sum.Failed)
+	total := sum.Passed + sum.Failed
+	fmt.Fprintf(opts.Out, "\nRan %d test %s in %s: %d %s passed, %d failed (%d total %s)\n",
+		sum.Files, plural(sum.Files, "suite", "suites"), elapsed(start), sum.Passed, plural(sum.Passed, "test", "tests"),
+		sum.Failed, total, plural(total, "test", "tests"))
 	return sum, nil
 }
 

@@ -65,6 +65,15 @@ func TestRun(t *testing.T) {
 		t.Errorf("a passing test's logs are shown without -v:\n%s", text)
 	}
 
+	// one test: the summary says "1 test", not "1 tests"
+	out.Reset()
+	if _, err := Run(Options{Root: root, Out: &out, Match: regexp.MustCompile("^adds$")}); err != nil {
+		t.Fatal(err)
+	}
+	if want := ": 1 test passed, 0 failed (1 total test)\n"; !strings.Contains(out.String(), want) {
+		t.Errorf("output lacks %q:\n%s", want, out.String())
+	}
+
 	out.Reset()
 	sum, err = Run(Options{Root: root, Out: &out, Match: regexp.MustCompile("^print"), Verbose: true})
 	if err != nil {

@@ -208,8 +208,9 @@ func Run(opts Options) (Summary, error) {
 		}
 		fmt.Fprintf(opts.Out, "Leaving out what crisp add vendored: %s (name them to include them)\n", strings.Join(parts, " and "))
 	}
-	fmt.Fprintf(opts.Out, "Mutating %d %s: %d mutants, each tested against %d %s\n\n",
-		len(files), plural(len(files), "puzzle", "puzzles"), len(mutants), base.Passed, plural(base.Passed, "test", "tests"))
+	fmt.Fprintf(opts.Out, "Mutating %d %s: %d %s, each tested against %d %s\n\n",
+		len(files), plural(len(files), "puzzle", "puzzles"), len(mutants), plural(len(mutants), "mutant", "mutants"),
+		base.Passed, plural(base.Passed, "test", "tests"))
 	if base.Properties > 0 {
 		fmt.Fprintf(opts.Out, "Property tests draw from -seed %d for every mutant\n\n", opts.Seed)
 	}
@@ -277,8 +278,9 @@ func Run(opts Options) (Summary, error) {
 	}
 
 	tested := sum.Killed + sum.Survived
-	fmt.Fprintf(opts.Out, "\nMutated %d %s in %s: %d mutants tested, %d killed, %d survived",
-		sum.Puzzles, plural(sum.Puzzles, "puzzle", "puzzles"), time.Since(start).Round(time.Millisecond), tested, sum.Killed, sum.Survived)
+	fmt.Fprintf(opts.Out, "\nMutated %d %s in %s: %d %s tested, %d killed, %d survived",
+		sum.Puzzles, plural(sum.Puzzles, "puzzle", "puzzles"), time.Since(start).Round(time.Millisecond),
+		tested, plural(tested, "mutant", "mutants"), sum.Killed, sum.Survived)
 	var skipped []string
 	if sum.Invalid > 0 {
 		skipped = append(skipped, fmt.Sprintf("%d didn't compile", sum.Invalid))
