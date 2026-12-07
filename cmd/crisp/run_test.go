@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -19,8 +20,6 @@ import (
 	"github.com/synthlike/go-chia/puzzles/standard"
 	"github.com/synthlike/go-chia/rpc"
 	"github.com/synthlike/go-chia/sim"
-
-	"github.com/synthlike/crisp/lib"
 )
 
 // sendScript sends all of the wallet's first coin, less a fee, to the
@@ -69,8 +68,7 @@ var daveAddr = address.Encode(chia.MustBytes32("da7eda7eda7eda7eda7eda7eda7eda7e
 // testnet11Sim is a sim with testnet11's genesis and forks, at a peak
 // before its hard fork 2.
 func testnet11Sim() *sim.Sim {
-	return sim.New(sim.WithNetwork(network.Testnet11), sim.WithForks(lib.Forks["testnet11"]),
-		sim.WithPeak(5_000_000, 1_800_000_000))
+	return sim.New(sim.WithNetwork(network.Testnet11), sim.WithPeak(5_000_000, 1_800_000_000))
 }
 
 func testnet(t *testing.T, mnemonic string) (*sim.Sim, string) {
@@ -134,25 +132,28 @@ func TestRunDryRun(t *testing.T) {
 	}
 }
 
-// TestRunPastHardFork2 checks that crisp says so when it checks a bundle
-// on a network past a hard fork whose rules it can't check, and checks
-// it with the rules before it.
-func TestRunPastHardFork2(t *testing.T) {
+// TestRunAcrossHardFork2 runs one script on testnet11 before and after
+// its hard fork 2: the bundle validates on both sides, at the cost each
+// side's rules give it.
+func TestRunAcrossHardFork2(t *testing.T) {
 	m := testMnemonic(t)
 	t.Setenv(mnemonicVar, m)
-	// a sim with mainnet's rules, at a height past testnet11's hard fork 2
-	s := sim.New(sim.WithNetwork(network.Testnet11), sim.WithPeak(6_000_000, 1_800_000_000))
-	s.Mint(walletPH(t, m), 1_000_000_000)
-	s.Farm()
-	srv := httptest.NewServer(s.Handler())
-	t.Cleanup(srv.Close)
-	code, out, errOut := crisp("run", "-network", "testnet11", "-rpc", srv.URL, writeScript(t, sendScript), daveAddr)
-	if code != 0 {
-		t.Fatalf("run: %d\n%s%s", code, out, errOut)
+	costs := map[uint32]string{}
+	fork := sim.Testnet11Forks.HardFork2
+	for _, height := range []uint32{fork - 10, fork + 10} {
+		s := sim.New(sim.WithNetwork(network.Testnet11), sim.WithPeak(height, 1_800_000_000))
+		s.Mint(walletPH(t, m), 1_000_000_000)
+		s.Farm()
+		srv := httptest.NewServer(s.Handler())
+		code, out, errOut := crisp("run", "-network", "testnet11", "-rpc", srv.URL, writeScript(t, sendScript), daveAddr)
+		srv.Close()
+		if code != 0 || !strings.Contains(out, "Dry run: 1 bundle validated") {
+			t.Fatalf("at height %d: %d\n%s%s", height, code, out, errOut)
+		}
+		costs[height] = regexp.MustCompile(`cost (\d+)`).FindString(out)
 	}
-	note := "Note: testnet11 is past hard fork 2, at height 5086000, and crisp can't check its rules yet."
-	if strings.Count(out, note) != 1 || !strings.Contains(out, "Dry run: 1 bundle validated") {
-		t.Errorf("run's output, past hard fork 2:\n%s", out)
+	if costs[fork-10] == "" || costs[fork-10] == costs[fork+10] {
+		t.Errorf("the same bundle's %q before hard fork 2 and %q after", costs[fork-10], costs[fork+10])
 	}
 }
 

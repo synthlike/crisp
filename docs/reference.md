@@ -320,7 +320,7 @@ On a dry run, `chain/push`:
 
 - checks the bundle's puzzles, signature, cost, conditions and time
   locks, and that its coins exist unspent at the node's peak, using the
-  mempool's rules with the forks active at the peak (crisp knows
+  mempool's rules with the forks active at the peak (go-chia knows
   mainnet's and testnet11's fork heights);
 - prints what it spends and creates, its fee and cost, and gives
   `(ok "DRY_RUN")`;
@@ -331,11 +331,11 @@ On a dry run, `chain/push`:
 A dry run doesn't wait, so a time lock that needs time to pass fails as
 it would at the peak.
 
-Crisp can't check hard fork 2's rules yet. On a network past it
-(testnet11 from height 5,086,000), crisp checks with the rules before
-it and prints a note: the node may charge a different cost, or turn
-down a bundle crisp passed. `crisp sign`, which doesn't know the
-height, always checks with the rules before hard fork 2.
+Hard fork 2 is among the forks crisp checks: testnet11 has it from
+height 5,086,000, and mainnet hasn't scheduled it. Past it, a bundle's
+bytes cost what its interned spend list does, so most costs change.
+`crisp sign`, which doesn't know the height, checks with the rules of
+the network's newest scheduled fork: hard fork 2's on testnet11.
 
 The node can turn a bundle down with `INVALID_SPEND_BUNDLE` when it
 times out validating it, as a busy node can. Pushing the same bundle
