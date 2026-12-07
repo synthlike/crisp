@@ -1,20 +1,33 @@
-# crisp reference
+# Crisp commands
 
-The [README](../README.md) shows how to use crisp. This page lists the
-details: every form and function, and the exact rules behind each
-command.
+The rules behind each command. The [language](language.md) and the
+[standard library](stdlib.md) describe Crisp itself.
 
+- [Commands](#commands)
 - [Projects](#projects)
-- [The language](#the-language): [values](#values), [forms](#forms),
-  [patterns](#patterns), [functions](#functions), [printing](#printing)
-- [Pushing and signing](#pushing-and-signing)
 - [Property tests](#property-tests)
 - [Cost snapshots](#cost-snapshots)
 - [Mutation testing](#mutation-testing)
 - [Vendoring with crisp add](#vendoring-with-crisp-add)
 - [Scripts with crisp run](#scripts-with-crisp-run)
-- [Bundle files: crisp sign and crisp push](#bundle-files)
+- [Bundle files](#bundle-files)
 - [Packages](#packages)
+
+## Commands
+
+| Command | Does |
+| --- | --- |
+| `crisp new <dir>` | Creates a starter project (`-no-git` skips `git init`). |
+| `crisp build [path...]` | Compiles puzzles to `out/`, with their tree hashes. |
+| `crisp test [path...]` | Runs tests. `-match` filters by name, `-v` shows logs, `-w` watches. |
+| `crisp mutate [puzzle...]` | Finds puzzle changes your tests let through. |
+| `crisp snapshot` | Records test costs. `-check` fails on a change. |
+| `crisp add -from <source> <puzzle...>` | Copies puzzles from a folder or Git URL. |
+| `crisp run <script> [arg...]` | Runs a script in a simulator, or on a network with `-network`. |
+| `crisp sign <bundle.json>` | Adds your wallet's signatures to a bundle file. |
+| `crisp push <bundle.json>` | Sends a signed bundle file: a dry run unless `-broadcast`. |
+| `crisp fmt [path...]` | Indents Crisp files. `-check` only reports. |
+| `crisp eval <code>` | Evaluates one expression: `crisp eval '(run (compile "(mod (X) (* X 2))") (list 21))'` prints `(ok 42)`. |
 
 ## Projects
 
@@ -46,148 +59,11 @@ under `test/`, but reports only those with tests.
 A failed build or test, or a surviving mutant, gives a nonzero exit
 status.
 
-## The language
-
-Crisp has immutable
-values, conditions that take only booleans, and failures as `(ok ...)`
-and `(err ...)` values that must be handled. Its data is CLVM's.
-
-### Values
-
-| Value | Written | Notes |
-| --- | --- | --- |
-| atom | `42`, `-7`, `1_000`, `1.5xch`, `0xcafe`, `"text"`, `()` | Bytes, as in CLVM. `1.5xch` is 1,500,000,000,000 mojos. Atoms are equal when their bytes are: `0`, `""` and `()` are one atom, and `(= 1 0x01)`. |
-| pair, list | `'(1 2 . 3)`, `(list 1 2)`, `(cons 1 2)` | A list ends in `()`. `[ ]` reads as `( )`. |
-| boolean | `#t`, `#f` | `if`, `when`, `cond`, `and`, `or`, `assert` and `filter` take only booleans: test an atom with `nil?` or `=`. |
-| keyword | `:raise` | Stands for itself. |
-| result | `(ok v)`, `(err e)` | An outcome a test may expect. |
-| function | `(fn (x) ...)`, `(def (f x) ...)` | |
-
-`'x` quotes data, as Chialisp's `q` does: symbols become the atoms of
-their names, so `'(CREATE_COIN)` is the text, not 51. A quasiquote builds
-data around values: `` `((,CREATE_COIN ,ph ,amount) ,@more) ``.
-
-When a value goes into CLVM, `#t` becomes `1`, `#f` becomes `()` and a
-keyword becomes the atom of its name. A function or a simulator can't
-go into CLVM.
-
-### Forms
-
-| Form | Meaning |
-| --- | --- |
-| `(def name value)`, `(def (name params...) body...)` | A global name or function, at the top level of a file. |
-| `(test "name" body...)` | A test, at the top level. |
-| `(test-property "name" [:runs n] ((pattern generator) ...) body...)` | A [property test](#property-tests), at the top level. |
-| `(use "path")` | The definitions of the file at path, from the project root, at the top level. |
-| `(fn (params...) body...)` | A function. `(fn (a . rest) ...)` takes the rest as a list, `(fn args ...)` all of them. |
-| `(let ((pattern value) ...) body...)` | Names, bound in order. |
-| `(if c then else)` | |
-| `(when c body...)` | The body's value if `c` is `#t`, `()` if it is `#f`. |
-| `(cond (c body...) ... (else body...))` | The first clause whose condition holds. None holding is a fault. |
-| `(and c...)`, `(or c...)`, `(do body...)` | |
-| `(match value (pattern body...) ...)` | The first arm whose pattern matches. No match is a fault. |
-| `(assert c [message])` | A fault naming the condition if it's `#f`. |
-| `(assert-eq actual expected)` | A fault showing both values if they differ. |
-| `(assert-err expr [pattern])` | A fault unless `expr` gives an `(err e)` whose `e` matches `pattern`. |
-| `(cost-of expr)` | `expr`'s value and what it cost, as `(cost value)`. |
-| `(measure "label" expr)` | `expr`'s value. What it cost goes in the [snapshot](#cost-snapshots) as `test::label`. |
-
-A body evaluates its forms in order and gives the last one's value. An
-`(err ...)` from any other form is a fault, so a failing push or run
-isn't ignored by accident.
-
-A function given the wrong thing is a fault that names the argument,
-and the item of a list:
-
-```
-test/vault.crisp:3:1: chain/push: argument 2, spends, item 1: its coin: 0x18c6... is not a coin: (parent-id puzzle-hash amount)
-```
-
-### Patterns
-
-Patterns appear in `match`, `let`, parameters and `assert-err`.
-
-| Pattern | Matches |
-| --- | --- |
-| `_` | anything |
-| `name` | anything, bound to `name` |
-| `42`, `"s"`, `0xab`, `#t`, `:key`, `()` | an equal value |
-| `(p q)`, `(p q . rest)` | a list of two, or of at least two with the others bound to `rest` |
-| `(ok p)`, `(err p)` | a result |
-| `,expr` | a value equal to `expr`'s, such as `(,CREATE_COIN ph amount)` |
-| `'datum` | the quoted data |
-
-### Functions
-
-Language, Chialisp and CLVM functions have bare names, as do the
-condition opcodes. Functions for Chia's objects have their area as a
-prefix. The atom functions have CLVM's operator names.
-
-| Area | Functions |
-| --- | --- |
-| Numbers | `+ - * / mod` (floored, as CLVM's), `< > <= >=`, `=` (any values), `not` |
-| Bytes | `>s` compares atoms as bytes, as CLVM's does: `(>s 0x80 0x7f)` is `#t`, though `0x80` is the number -128 |
-| Atoms | `concat`, `substr`, `strlen`, `sha256`, `int` and `hex` (print an atom as a number or as hex), `str` (text of values), `parse-number` (text as a number: `"500"`, `"1_000"`, `"1.5xch"`), `parse-bytes` (hex text as bytes: `"0xcafe"` or `"cafe"`) |
-| Lists | `list cons first rest nil? pair? atom? length nth append reverse map filter reduce`; `member?` (by `=`); `any` and `all` (with a function that gives `#t` or `#f`); `range` (`(range 3)` is `(0 1 2)`, `(range 2 5)` is `(2 3 4)`); `sort` (`(sort list less)`, stable) |
-| Results | `ok err ok? err? unwrap` |
-| Output | `print` (shown under the test's logs), `fail` (a fault) |
-| Chialisp | `compile` (source), `compile-file` (path from the project root), `assemble` (CLVM text) |
-| CLVM | `run` gives `(ok output)`, `(err (:raise value))` for `(x value)`, or `(err (:clvm "message"))` for other failures, as the mempool runs puzzles; the test's cost counts what it spent, even when it fails. Also `cost`, `curry`, `uncurry` (`(program arguments)` of a curried program), `tree-hash`, `serialize`, `deserialize` |
-| Conditions | Each opcode by name: `CREATE_COIN`, `AGG_SIG_ME`, `ASSERT_MY_AMOUNT`, `SEND_MESSAGE`... |
-| Coins | A coin is `(parent-id puzzle-hash amount)`. `coin/parent-id`, `coin/puzzle-hash`, `coin/amount`, `coin/id`, `coin/spend` (a spend: `(coin puzzle solution)`) |
-| BLS | `bls/secret-key` (a test key from a seed, which prints as `#<secret-key "alice">`), `bls/public-key`, `bls/sign`, `bls/aggregate` (signatures into one) |
-| Standard wallet | `standard/puzzle` (the standard wallet puzzle of a public key), `standard/solution` (a solution that outputs the conditions given) |
-| Simulator | `sim/new`, `sim?`, `sim/mint` |
-| Chain | Take a simulator, or in `crisp run` a network, first: `chain/push`, `chain/sign`, `chain/push-signed`, `chain/farm` (optionally after some seconds), `chain/coins` (unspent, by puzzle hash), `chain/coins-by-hint` (unspent, created with the hint as their first memo), `chain/spent?`, `chain/parent-spend` (the spend that created a coin, or `()` for a minted one), `chain/puzzle-and-solution` (a coin's spend, read back from a block, or `()`), `chain/height`, `chain/time`, `chain/fee-estimate` (mojos for a cost, within 60 seconds or the seconds given; 0 in a simulator) |
-| Addresses | `address/encode` (a puzzle hash as an address, with a chain's prefix or one given, such as `"txch"`), `address/decode` (an address's puzzle hash) |
-| Generators | `gen/int gen/bytes gen/list gen/one-of gen/map gen/key`, for [property tests](#property-tests) |
-| Wallet | `wallet/key`, only in [`crisp run`](#scripts-with-crisp-run) |
-| Bundles | `bundle/write` (`(bundle/write chain path spends)` writes an unsigned [bundle file](#bundle-files)), `bundle/read` (a bundle file's `(spends signature)`), only in `crisp run`; paths are relative to the current directory |
-
-### Printing
-
-Atoms print as they were written: `0xcafe` as hex, `51` as a number.
-Atoms out of CLVM carry no such hint. They print as CLVM's tools print
-them (text if printable, else a number if short), except that numbers
-of up to 8 bytes, which hold any amount, print as numbers too. A failed
-`assert-eq` prints the actual value the way the expected one is
-written, so an amount is a number on both sides. `int` and `hex` choose
-how an atom prints.
-
-## Pushing and signing
-
-`(chain/push s spends [keys])` signs what the spends' `AGG_SIG_*`
-conditions require, with the keys and their synthetic keys. It gives
-one of:
-
-| Result | When |
-| --- | --- |
-| `(ok "SUCCESS")` | The mempool took the bundle. |
-| `(err (:pending "CODE"))` | The mempool holds it back: it waits on a height lock, or spends a coin a bundle in the mempool spends (`MEMPOOL_CONFLICT`). |
-| `(err (:mempool "CODE"))` | Rejected, with chia's error code. |
-| `(err (:sign "..."))` | A signature no key gives. |
-
-To treat signatures as data, as when each owner of a multisig signs on
-their own device, `(chain/sign s spends keys)` signs what the keys can
-of what the spends require, and gives the signature.
-`(bls/aggregate sig...)` combines signatures, and
-`(chain/push-signed s spends signature)` pushes a bundle with a
-signature, with the results of `chain/push`. A signature can be pushed
-again, on another bundle, to show it replays or doesn't.
-
 ## Property tests
 
-Each binding of a `test-property` is a pattern, as `let` takes, and a
-generator. The body runs 100 times by default.
-
-| Generator | Draws | Shrinks toward |
-| --- | --- | --- |
-| `(gen/int lo hi)` | integers from `lo` to `hi`; more often `lo`, `hi` and 0, and the neighbours of each, where off-by-one mistakes are | 0, or the end nearer 0 |
-| `(gen/bytes n)`, `(gen/bytes min max)` | atoms of `n` bytes, or `min` to `max`; now and then all `0x00` or `0xff` | fewer bytes, all zero |
-| `(gen/list g [min max])` | lists of what `g` draws, 0 to 10 long by default | fewer items, then simpler ones |
-| `(gen/one-of x...)` | one of the values, or a draw from the generators among them | the first |
-| `(gen/map f g)` | what `g` draws, given to `f` | as `g` does |
-| `(gen/key)` | secret keys, as `bls/secret-key` makes them from the numbers 0 to 2³²-1 | the key of seed 0 |
+A `test-property` binds each pattern to a value its generator draws
+(see the [generators](stdlib.md#generators)), and runs its body 100
+times by default.
 
 Shrinking tries simpler values one binding at a time, and keeps each
 that still fails. So it finds a simple case, not always the simplest:

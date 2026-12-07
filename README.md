@@ -374,5 +374,7 @@ a failing test, a changed cost, or a surviving mutant.
 
 ## Learn more
 
-The [reference](docs/reference.md) has every form, function and flag,
-and the exact rules behind each command.
+- [The Crisp language](docs/language.md): syntax, values, forms,
+  patterns, and failures as values.
+- [The standard library](docs/stdlib.md): every function, by area.
+- [Commands](docs/commands.md): the rules behind each command and flag.
