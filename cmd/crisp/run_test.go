@@ -19,6 +19,8 @@ import (
 	"github.com/synthlike/go-chia/puzzles/standard"
 	"github.com/synthlike/go-chia/rpc"
 	"github.com/synthlike/go-chia/sim"
+
+	"github.com/synthlike/crisp/lib"
 )
 
 // sendScript sends all of the wallet's first coin, less a fee, to the
@@ -64,9 +66,16 @@ var daveAddr = address.Encode(chia.MustBytes32("da7eda7eda7eda7eda7eda7eda7eda7e
 
 // testnet is a sim that signs for testnet11, served over RPC, with a
 // coin in the wallet of mnemonic.
+// testnet11Sim is a sim with testnet11's genesis and forks, at a peak
+// before its hard fork 2.
+func testnet11Sim() *sim.Sim {
+	return sim.New(sim.WithNetwork(network.Testnet11), sim.WithForks(lib.Forks["testnet11"]),
+		sim.WithPeak(5_000_000, 1_800_000_000))
+}
+
 func testnet(t *testing.T, mnemonic string) (*sim.Sim, string) {
 	t.Helper()
-	s := sim.New(sim.WithNetwork(network.Testnet11))
+	s := testnet11Sim()
 	s.Mint(walletPH(t, mnemonic), 1_000_000_000)
 	s.Farm()
 	srv := httptest.NewServer(s.Handler())
@@ -122,6 +131,28 @@ func TestRunDryRun(t *testing.T) {
 	}
 	if coins := s.CoinRecordsByPuzzleHash(walletPH(t, m), rpc.CoinQuery{}); len(coins) != 1 {
 		t.Errorf("after a dry run, the wallet has %d coins, not 1", len(coins))
+	}
+}
+
+// TestRunPastHardFork2 checks that crisp says so when it checks a bundle
+// on a network past a hard fork whose rules it can't check, and checks
+// it with the rules before it.
+func TestRunPastHardFork2(t *testing.T) {
+	m := testMnemonic(t)
+	t.Setenv(mnemonicVar, m)
+	// a sim with mainnet's rules, at a height past testnet11's hard fork 2
+	s := sim.New(sim.WithNetwork(network.Testnet11), sim.WithPeak(6_000_000, 1_800_000_000))
+	s.Mint(walletPH(t, m), 1_000_000_000)
+	s.Farm()
+	srv := httptest.NewServer(s.Handler())
+	t.Cleanup(srv.Close)
+	code, out, errOut := crisp("run", "-network", "testnet11", "-rpc", srv.URL, writeScript(t, sendScript), daveAddr)
+	if code != 0 {
+		t.Fatalf("run: %d\n%s%s", code, out, errOut)
+	}
+	note := "Note: testnet11 is past hard fork 2, at height 5086000, and crisp can't check its rules yet."
+	if strings.Count(out, note) != 1 || !strings.Contains(out, "Dry run: 1 bundle validated") {
+		t.Errorf("run's output, past hard fork 2:\n%s", out)
 	}
 }
 

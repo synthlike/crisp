@@ -42,6 +42,7 @@ type Net struct {
 	spends  map[chia.Bytes32]chia.CoinSpend
 	// the coins broadcast bundles spend, until farm sees them spent
 	pending []chia.Bytes32
+	warned  bool // the note on rules crisp can't check is printed
 	// Pushed counts the bundles that validated.
 	Pushed int
 }
@@ -196,13 +197,20 @@ func (n *Net) puzzleAndSolution(id chia.Bytes32) (chia.CoinSpend, bool, error) {
 // kept, and the node's status for one sent: (ok "SUCCESS") or (ok
 // "PENDING").
 func (n *Net) pushSigned(in *lang.Interp, sb chia.SpendBundle) (lang.Value, error) {
-	conds, err := sim.Validate(sb, sim.MaxTxCost, networkFlags(), n.Network)
-	if err != nil {
-		return rejected("mempool", err), nil
-	}
 	p, err := n.peak()
 	if err != nil {
 		return nil, err
+	}
+	flags, past := Rules(n.Network, p.height)
+	if past && !n.warned && n.Report != nil {
+		n.warned = true
+		fmt.Fprintf(n.Report, "Note: %s is past hard fork 2, at height %d, and crisp can't check its rules yet.\n"+
+			"It checks bundles with the rules before it, so the node may charge another cost, or turn down\n"+
+			"a bundle crisp passed.\n", n.Network.Name, Forks[n.Network.Name].HardFork2)
+	}
+	conds, err := sim.Validate(sb, sim.MaxTxCost, flags, n.Network)
+	if err != nil {
+		return rejected("mempool", err), nil
 	}
 	additions := map[chia.Bytes32]chia.Coin{}
 	for _, c := range conds.Additions() {

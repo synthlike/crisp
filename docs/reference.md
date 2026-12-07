@@ -320,7 +320,8 @@ On a dry run, `chain/push`:
 
 - checks the bundle's puzzles, signature, cost, conditions and time
   locks, and that its coins exist unspent at the node's peak, using the
-  mempool's rules with every soft fork active;
+  mempool's rules with the forks active at the peak (crisp knows
+  mainnet's and testnet11's fork heights);
 - prints what it spends and creates, its fee and cost, and gives
   `(ok "DRY_RUN")`;
 - keeps the bundle's coins to itself, so later spends in the same run
@@ -329,6 +330,16 @@ On a dry run, `chain/push`:
 
 A dry run doesn't wait, so a time lock that needs time to pass fails as
 it would at the peak.
+
+Crisp can't check hard fork 2's rules yet. On a network past it
+(testnet11 from height 5,086,000), crisp checks with the rules before
+it and prints a note: the node may charge a different cost, or turn
+down a bundle crisp passed. `crisp sign`, which doesn't know the
+height, always checks with the rules before hard fork 2.
+
+The node can turn a bundle down with `INVALID_SPEND_BUNDLE` when it
+times out validating it, as a busy node can. Pushing the same bundle
+again is safe, and may go through.
 
 With `-broadcast`, `chain/push` gives the node's status, `(ok "SUCCESS")`
 or `(ok "PENDING")`, or `(err (:mempool "CODE"))` when the node rejects

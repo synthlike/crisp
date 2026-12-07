@@ -7,9 +7,7 @@ import (
 	"testing"
 
 	"github.com/synthlike/go-chia/keys"
-	"github.com/synthlike/go-chia/network"
 	"github.com/synthlike/go-chia/puzzles/standard"
-	"github.com/synthlike/go-chia/sim"
 	"net/http/httptest"
 )
 
@@ -36,7 +34,7 @@ func TestSignAndPush(t *testing.T) {
 	}
 	masterB, _ := keys.MasterFromMnemonic(mb)
 	pkB := keys.WalletUnhardened(masterB, 3).PublicKey()
-	s := sim.New(sim.WithNetwork(network.Testnet11))
+	s := testnet11Sim()
 	s.Mint(walletPH(t, ma), 1_000)
 	s.Mint(standard.New(pkB).PuzzleHash(), 1_000)
 	s.Farm()

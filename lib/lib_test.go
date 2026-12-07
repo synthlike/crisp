@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/synthlike/go-chia/chia"
+	"github.com/synthlike/go-chia/network"
+	"github.com/synthlike/go-chia/sim"
 
 	"github.com/synthlike/crisp/lang"
 )
@@ -175,5 +177,39 @@ func TestKeyGen(t *testing.T) {
 	var pe *lang.PropertyError
 	if !errors.As(err, &pe) || pe.Inputs[0] != "k = #<secret-key 0>" {
 		t.Errorf("error %v", err)
+	}
+}
+
+// TestRules checks the rules crisp checks bundles with on each network
+// and at its fork heights.
+func TestRules(t *testing.T) {
+	tn := Forks["testnet11"]
+	for _, c := range []struct {
+		net    network.Network
+		height uint32
+		want   sim.Flags
+		past   bool
+	}{
+		{network.Testnet11, tn.SoftFork9 - 1, tn.Flags(tn.SoftFork9 - 1), false},
+		{network.Testnet11, tn.SoftFork9, tn.Flags(tn.SoftFork9), false},
+		{network.Testnet11, tn.HardFork2 - 1, tn.Flags(tn.HardFork2 - 1), false},
+		// past hard fork 2: the rules before it
+		{network.Testnet11, tn.HardFork2, tn.Flags(tn.HardFork2 - 1), true},
+		{network.Mainnet, 9_000_000, sim.MainnetForks.Flags(9_000_000), false},
+		{network.Mainnet, sim.MainnetForks.SoftFork9 - 1, sim.MainnetForks.Flags(sim.MainnetForks.SoftFork9 - 1), false},
+	} {
+		got, past := Rules(c.net, c.height)
+		if got != c.want|sim.MempoolMode || past != c.past {
+			t.Errorf("Rules(%s, %d) = %#x, %v; want %#x, %v", c.net.Name, c.height, got, past, c.want|sim.MempoolMode, c.past)
+		}
+		if got&sim.InternedSpendList != 0 {
+			t.Errorf("Rules(%s, %d) has hard fork 2's rules, which sim can't check", c.net.Name, c.height)
+		}
+	}
+	// soft fork 9 changes the rules
+	before, _ := Rules(network.Testnet11, tn.SoftFork9-1)
+	after, _ := Rules(network.Testnet11, tn.SoftFork9)
+	if before == after {
+		t.Error("testnet11's rules are the same either side of soft fork 9")
 	}
 }

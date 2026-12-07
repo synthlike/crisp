@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"strings"
 
@@ -156,16 +157,33 @@ func (f *BundleFile) Sign(keys []bls.SecretKey, net network.Network) (int, error
 }
 
 // Check runs a bundle's puzzles and checks its conditions as the mempool
-// would, without its signature or the coin set.
+// would, without its signature or the coin set. Not knowing the height,
+// it checks with the newest rules crisp can.
 func Check(sb chia.SpendBundle, net network.Network) (*sim.BundleConditions, error) {
-	return sim.Validate(sb, sim.MaxTxCost, networkFlags()|sim.DontValidateSignature, net)
+	flags, _ := Rules(net, math.MaxUint32)
+	return sim.Validate(sb, sim.MaxTxCost, flags|sim.DontValidateSignature, net)
 }
 
-// networkFlags are the rules bundles are checked against off a sim: the
-// mempool's, with every soft fork active and hard fork 2 not, as on
-// mainnet and testnet11 now.
-func networkFlags() sim.Flags {
-	return sim.MainnetForks.Flags(sim.MainnetForks.SoftFork9) | sim.MempoolMode
+// Forks are the heights at which each network's rules changed, from
+// chia's initial-config.yaml.
+var Forks = map[string]sim.Forks{
+	network.Mainnet.Name:   sim.MainnetForks,
+	network.Testnet11.Name: {HardFork2: 5_086_000, SoftFork8: 3_755_000, SoftFork9: 3_924_000},
+}
+
+// Rules are the rules a bundle is checked against on net when its peak
+// is at height: the mempool's, with the forks active then. Crisp can't
+// check hard fork 2's rules: past it, Rules gives the rules before it,
+// and past is true.
+func Rules(net network.Network, height uint32) (flags sim.Flags, past bool) {
+	f, ok := Forks[net.Name]
+	if !ok {
+		f = sim.MainnetForks
+	}
+	if height >= f.HardFork2 {
+		height, past = f.HardFork2-1, true
+	}
+	return f.Flags(height) | sim.MempoolMode, past
 }
 
 // Describe writes what a bundle spends and creates, its fee and cost,
