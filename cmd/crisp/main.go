@@ -51,6 +51,11 @@ usage:
   crisp run [-network testnet11|mainnet [-rpc url] [-broadcast [-mainnet]]] <script> [arg...]
                                          run a script against a new sim, or a network: a dry
                                          run unless -broadcast is given
+  crisp sign [-network name] [-keys n] <bundle.json>
+                                         add the signatures your wallet's keys give to a bundle
+                                         file that bundle/write made
+  crisp push [-network name] [-rpc url] [-broadcast [-mainnet]] <bundle.json>
+                                         send a signed bundle file: a dry run unless -broadcast
   crisp eval <code>                      evaluate crisp code and print its value
 `
 
@@ -81,6 +86,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return fmtCmd(args[1:], stdout, stderr)
 	case "run":
 		return runCmd(args[1:], stdout, stderr)
+	case "sign":
+		return signCmd(args[1:], stdout, stderr)
+	case "push":
+		return pushCmd(args[1:], stdout, stderr)
 	case "eval":
 		return evalCmd(args[1:], stdout, stderr)
 	case "help", "-h", "-help", "--help":

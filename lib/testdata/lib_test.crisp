@@ -176,3 +176,19 @@
     (assert-eq (coin/puzzle-hash coin) (sha256 "puzzle"))
     (assert-eq (coin/amount coin) 1_000)
     (assert-eq (coin/id (coin/parent-id coin) (coin/puzzle-hash coin) (coin/amount coin)) (coin/id coin))))
+
+(test "a coin's parent spend, and the coins created with a hint"
+  (let ((s (sim/new))
+        (anyone 1)
+        (hint (sha256 "bob"))
+        (coin (sim/mint s (tree-hash anyone) 10))
+        (spend (coin/spend coin anyone `((,CREATE_COIN ,(sha256 "x") 7 (,hint))
+                                         (,CREATE_COIN ,(sha256 "y") 3))))
+        (hinted (list (coin/id coin) (sha256 "x") 7)))
+    ; a minted coin has no parent spend
+    (assert-eq (chain/parent-spend s coin) ())
+    (assert-eq (chain/push s (list spend)) (ok "SUCCESS"))
+    (assert-eq (chain/coins-by-hint s hint) ())
+    (chain/farm s)
+    (assert-eq (chain/parent-spend s hinted) spend)
+    (assert-eq (chain/coins-by-hint s hint) (list hinted))))

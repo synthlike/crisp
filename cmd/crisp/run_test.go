@@ -1,6 +1,10 @@
 package main
 
 import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -121,20 +125,19 @@ func TestRunDryRun(t *testing.T) {
 	}
 }
 
-func TestRunBroadcast(t *testing.T) {
-	m := testMnemonic(t)
-	t.Setenv(mnemonicVar, m)
-	s, url := testnet(t, m)
+// farmer farms a block of s every 20ms while its mempool has a bundle,
+// and makes crisp ask about blocks every 5ms, until stopped.
+func farmer(t *testing.T, s *sim.Sim) (stop func()) {
+	t.Helper()
 	netPoll = 5 * time.Millisecond
 	t.Cleanup(func() { netPoll = 0 })
-	// a farmer: a block every 20ms once the bundle is in the mempool
-	stop := make(chan struct{})
+	quit := make(chan struct{})
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		for {
 			select {
-			case <-stop:
+			case <-quit:
 				return
 			case <-time.After(20 * time.Millisecond):
 				if len(s.Mempool()) > 0 {
@@ -143,9 +146,16 @@ func TestRunBroadcast(t *testing.T) {
 			}
 		}
 	}()
+	return func() { close(quit); <-done }
+}
+
+func TestRunBroadcast(t *testing.T) {
+	m := testMnemonic(t)
+	t.Setenv(mnemonicVar, m)
+	s, url := testnet(t, m)
+	stop := farmer(t, s)
 	code, out, errOut := crisp("run", "-network", "testnet11", "-rpc", url, "-broadcast", writeScript(t, sendScript), daveAddr)
-	close(stop)
-	<-done
+	stop()
 	if code != 0 {
 		t.Fatalf("run: %d\n%s%s", code, out, errOut)
 	}
@@ -181,17 +191,80 @@ func TestRunRefusals(t *testing.T) {
 	}
 }
 
+// fakeTerminal makes readMnemonic fail as it does without a terminal, or,
+// given words, type them.
+func fakeTerminal(t *testing.T, words string) *bytes.Buffer {
+	t.Helper()
+	var prompt bytes.Buffer
+	old := readMnemonic
+	readMnemonic = func(w io.Writer) (string, error) {
+		if words == "" {
+			return "", errors.New("no terminal to ask on")
+		}
+		fmt.Fprint(w, "Your wallet's mnemonic (it won't be shown): ")
+		prompt.WriteString("asked")
+		return words, nil
+	}
+	t.Cleanup(func() { readMnemonic = old })
+	return &prompt
+}
+
 func TestRunNetworkNeedsMnemonic(t *testing.T) {
 	t.Setenv(mnemonicVar, "")
+	fakeTerminal(t, "")
 	_, url := testnet(t, testMnemonic(t))
 	code, _, errOut := crisp("run", "-network", "testnet11", "-rpc", url, writeScript(t, sendScript), daveAddr)
-	if code != 1 || !strings.Contains(errOut, "set CRISP_MNEMONIC to your wallet's mnemonic") {
+	if code != 1 || !strings.Contains(errOut, "set CRISP_MNEMONIC to your wallet's mnemonic, or run crisp on a terminal to type it") {
 		t.Errorf("run without a mnemonic: %d %s", code, errOut)
 	}
 	t.Setenv(mnemonicVar, "not a mnemonic at all")
 	code, _, errOut = crisp("run", "-network", "testnet11", "-rpc", url, writeScript(t, sendScript), daveAddr)
-	if code != 1 || !strings.Contains(errOut, "CRISP_MNEMONIC is not a valid mnemonic") || strings.Contains(errOut, "at all") {
+	if code != 1 || !strings.Contains(errOut, "that is not a valid mnemonic") || strings.Contains(errOut, "at all") {
 		t.Errorf("run with a bad mnemonic: %d %s", code, errOut)
+	}
+}
+
+func TestRunAsksForMnemonic(t *testing.T) {
+	m := testMnemonic(t)
+	t.Setenv(mnemonicVar, "")
+	asked := fakeTerminal(t, "  "+m+"\n")
+	_, url := testnet(t, m)
+	code, out, errOut := crisp("run", "-network", "testnet11", "-rpc", url, writeScript(t, sendScript), daveAddr)
+	if code != 0 || asked.String() != "asked" || !strings.Contains(errOut, "mnemonic (it won't be shown)") {
+		t.Errorf("run asking for the mnemonic: %d %q\n%s%s", code, asked, out, errOut)
+	}
+}
+
+// lookupScript spends the wallet's coin into a coin hinted to dave, then
+// finds it by its hint and reads back the spend that made it.
+const lookupScript = `
+(def wallet (wallet/key 0))
+(def puzzle (standard/puzzle (bls/public-key wallet)))
+(def coin (first (chain/coins chain (tree-hash puzzle))))
+(def dave (sha256 "dave"))
+(def spend (coin/spend coin puzzle (standard/solution (list (list CREATE_COIN dave 999_000_000 (list dave))))))
+(unwrap (chain/push chain (list spend) (list wallet)))
+(chain/farm chain)
+(def found (chain/coins-by-hint chain dave))
+(print "found" (length found))
+(print "parent spend matches" (= (chain/parent-spend chain (first found)) spend))
+`
+
+func TestRunLookups(t *testing.T) {
+	m := testMnemonic(t)
+	t.Setenv(mnemonicVar, m)
+	s, url := testnet(t, m)
+	want := "found 1\nparent spend matches #t\n"
+	// on a dry run, the bundle's own coins; broadcast, the node's
+	code, out, errOut := crisp("run", "-network", "testnet11", "-rpc", url, writeScript(t, lookupScript))
+	if code != 0 || !strings.Contains(out, want) {
+		t.Errorf("dry run: %d\n%s%s", code, out, errOut)
+	}
+	stop := farmer(t, s)
+	code, out, errOut = crisp("run", "-network", "testnet11", "-rpc", url, "-broadcast", writeScript(t, lookupScript))
+	stop()
+	if code != 0 || !strings.Contains(out, want) {
+		t.Errorf("broadcast: %d\n%s%s", code, out, errOut)
 	}
 }
 

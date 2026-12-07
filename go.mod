@@ -7,6 +7,7 @@ require (
 	github.com/synthlike/go-chia v0.2.0
 	github.com/synthlike/go-clsp v0.1.0
 	github.com/synthlike/go-clvm v0.1.0
+	golang.org/x/term v0.47.0
 )
 
 require (

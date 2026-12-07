@@ -6,10 +6,8 @@ import (
 	"fmt"
 	"io"
 	"slices"
-	"strings"
 	gotime "time"
 
-	"github.com/synthlike/go-chia/address"
 	"github.com/synthlike/go-chia/chia"
 	"github.com/synthlike/go-chia/network"
 	"github.com/synthlike/go-chia/rpc"
@@ -31,13 +29,16 @@ type Net struct {
 	Broadcast bool
 	// Report receives what Net does with each bundle.
 	Report io.Writer
-	// Poll is how often farm asks the node about its peak; Timeout is how
-	// long it waits for a block. They default to 5 seconds and 10 minutes.
+	// Poll is how often, at most, farm asks the node about its peak: it
+	// asks after a second, then twice as long each time, up to Poll.
+	// Timeout is how long it waits for a block. They default to 5 seconds
+	// and 10 minutes.
 	Poll, Timeout gotime.Duration
 
 	// a dry run's bundles, which the network doesn't have
 	spent   map[chia.Bytes32]bool
 	created map[chia.Bytes32]rpc.CoinRecord
+	hints   map[chia.Bytes32]chia.Bytes32
 	spends  map[chia.Bytes32]chia.CoinSpend
 	// the coins broadcast bundles spend, until farm sees them spent
 	pending []chia.Bytes32
@@ -55,13 +56,6 @@ func (n *Net) Describe() string {
 }
 
 func (n *Net) network() network.Network { return n.Network }
-
-// flags are the rules a bundle is checked against: the mempool's, with
-// every soft fork active and hard fork 2 not, as on mainnet and testnet11
-// now.
-func (n *Net) flags() sim.Flags {
-	return sim.MainnetForks.Flags(sim.MainnetForks.SoftFork9) | sim.MempoolMode
-}
 
 func (n *Net) ctx() (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.Background(), 30*gotime.Second)
@@ -119,6 +113,47 @@ func (n *Net) coins(ph chia.Bytes32) ([]chia.Coin, error) {
 	return coins, nil
 }
 
+func (n *Net) coinsByHint(hint chia.Bytes32) ([]chia.Coin, error) {
+	ctx, cancel := n.ctx()
+	defer cancel()
+	rs, err := n.Client.CoinRecordsByHint(ctx, hint, rpc.CoinQuery{})
+	if err != nil {
+		return nil, err
+	}
+	var coins []chia.Coin
+	for _, r := range rs {
+		if !n.spent[r.Coin.ID()] {
+			coins = append(coins, r.Coin)
+		}
+	}
+	for id, h := range n.hints {
+		if h == hint && !n.spent[id] {
+			coins = append(coins, n.created[id].Coin)
+		}
+	}
+	return coins, nil
+}
+
+func (n *Net) parentSpend(coin chia.Coin) (chia.CoinSpend, bool, error) {
+	if cs, ok := n.spends[coin.ParentCoinInfo]; ok {
+		return cs, true, nil
+	}
+	ctx, cancel := n.ctx()
+	defer cancel()
+	parent, err := n.Client.CoinRecord(ctx, coin.ParentCoinInfo)
+	if rpc.IsNotFound(err) {
+		return chia.CoinSpend{}, false, nil
+	}
+	if err != nil {
+		return chia.CoinSpend{}, false, err
+	}
+	if !parent.Spent {
+		return chia.CoinSpend{}, false, nil
+	}
+	cs, err := n.Client.PuzzleAndSolution(ctx, coin.ParentCoinInfo, parent.SpentBlockIndex)
+	return cs, err == nil, err
+}
+
 func (n *Net) record(id chia.Bytes32) (rpc.CoinRecord, bool, error) {
 	r, ok := n.created[id]
 	if !ok {
@@ -161,7 +196,7 @@ func (n *Net) puzzleAndSolution(id chia.Bytes32) (chia.CoinSpend, bool, error) {
 // kept, and the node's status for one sent: (ok "SUCCESS") or (ok
 // "PENDING").
 func (n *Net) pushSigned(in *lang.Interp, sb chia.SpendBundle) (lang.Value, error) {
-	conds, err := sim.Validate(sb, sim.MaxTxCost, n.flags(), n.Network)
+	conds, err := sim.Validate(sb, sim.MaxTxCost, networkFlags(), n.Network)
 	if err != nil {
 		return rejected("mempool", err), nil
 	}
@@ -197,9 +232,8 @@ func (n *Net) pushSigned(in *lang.Interp, sb chia.SpendBundle) (lang.Value, erro
 	in.AddCost(conds.Cost)
 	n.Pushed++
 
-	id := sb.ID()
 	if !n.Broadcast {
-		n.report(id, conds, "dry run, not sent")
+		n.report(sb, conds, "dry run, not sent")
 		n.keep(sb, conds, p)
 		return &lang.Result{Ok: true, Value: lang.String("DRY_RUN")}, nil
 	}
@@ -212,17 +246,27 @@ func (n *Net) pushSigned(in *lang.Interp, sb chia.SpendBundle) (lang.Value, erro
 		if code == "" {
 			code = e.Message
 		}
-		n.report(id, conds, "rejected: "+code)
+		n.report(sb, conds, "rejected: "+code)
 		return errResult("mempool", code), nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	n.report(id, conds, "sent: "+status)
+	n.report(sb, conds, "sent: "+status)
 	for _, s := range conds.Spends {
 		n.pending = append(n.pending, s.CoinID)
 	}
 	return &lang.Result{Ok: true, Value: lang.String(status)}, nil
+}
+
+// Push offers a signed bundle, as chain/push-signed does in a script,
+// and gives its result.
+func (n *Net) Push(sb chia.SpendBundle) (*lang.Result, error) {
+	v, err := n.pushSigned(lang.New(), sb)
+	if err != nil {
+		return nil, err
+	}
+	return v.(*lang.Result), nil
 }
 
 // keep records a dry run's bundle, as if it were in the next block.
@@ -231,9 +275,18 @@ func (n *Net) keep(sb chia.SpendBundle, conds *sim.BundleConditions, p peak) {
 		n.spent = map[chia.Bytes32]bool{}
 		n.created = map[chia.Bytes32]rpc.CoinRecord{}
 		n.spends = map[chia.Bytes32]chia.CoinSpend{}
+		n.hints = map[chia.Bytes32]chia.Bytes32{}
 	}
 	for _, c := range conds.Additions() {
 		n.created[c.ID()] = rpc.CoinRecord{Coin: c, ConfirmedBlockIndex: p.height + 1, Timestamp: p.timestamp}
+	}
+	for _, s := range conds.Spends {
+		for _, nc := range s.CreateCoin {
+			if len(nc.Hint) == 32 {
+				c := chia.Coin{ParentCoinInfo: s.CoinID, PuzzleHash: nc.PuzzleHash, Amount: nc.Amount}
+				n.hints[c.ID()] = chia.Bytes32(nc.Hint)
+			}
+		}
 	}
 	for _, cs := range sb.CoinSpends {
 		id := cs.Coin.ID()
@@ -242,20 +295,10 @@ func (n *Net) keep(sb chia.SpendBundle, conds *sim.BundleConditions, p peak) {
 	}
 }
 
-func (n *Net) report(id chia.Bytes32, conds *sim.BundleConditions, what string) {
-	if n.Report == nil {
-		return
+func (n *Net) report(sb chia.SpendBundle, conds *sim.BundleConditions, what string) {
+	if n.Report != nil {
+		Describe(n.Report, n.Network, sb, conds, what)
 	}
-	var b strings.Builder
-	fmt.Fprintf(&b, "bundle %s on %s: %s\n", id, n.Network.Name, what)
-	for _, s := range conds.Spends {
-		fmt.Fprintf(&b, "  spends  %s  %d\n", s.CoinID, s.Coin.Amount)
-	}
-	for _, c := range conds.Additions() {
-		fmt.Fprintf(&b, "  creates %s  %d  to %s\n", c.ID(), c.Amount, address.Encode(c.PuzzleHash, n.Network.AddressPrefix))
-	}
-	fmt.Fprintf(&b, "  fee %s, cost %d\n", conds.Fee(), conds.Cost)
-	io.WriteString(n.Report, b.String())
 }
 
 // farm waits until the node has spent the coins of the bundles sent
@@ -280,6 +323,8 @@ func (n *Net) farm(seconds uint64) (uint32, error) {
 		timeout = 10 * gotime.Minute
 	}
 	deadline := gotime.Now().Add(timeout)
+	// ask after a second, then less often, up to every poll
+	wait := min(gotime.Second, poll)
 	for {
 		p, err := n.peak()
 		if err != nil {
@@ -296,7 +341,8 @@ func (n *Net) farm(seconds uint64) (uint32, error) {
 		if gotime.Now().After(deadline) {
 			return 0, fmt.Errorf("%s: no block spent the coins sent within %s", n.Network.Name, timeout)
 		}
-		gotime.Sleep(poll)
+		gotime.Sleep(wait)
+		wait = min(2*wait, poll)
 	}
 }
 

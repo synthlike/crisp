@@ -2,6 +2,7 @@ package lang
 
 import (
 	"bytes"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"math/big"
@@ -239,6 +240,33 @@ func installCore(in *Interp) {
 			return nil, fmt.Errorf("the end %d is before the start %d", end, start)
 		}
 		return Atom{Bytes: a.Bytes[start:end], Hint: a.Hint}, nil
+	})
+	in.Builtin("parse-number text", func(_ *Interp, args []Value) (Value, error) {
+		a, err := AtomArg(args, 0)
+		if err != nil {
+			return nil, err
+		}
+		s := strings.TrimSpace(string(a.Bytes))
+		if !isNumber(s) {
+			return nil, ArgErr(0, fmt.Errorf("%s is not a number: write it as 500, 1_000 or 1.5xch", Format(a)))
+		}
+		n, err := number(s)
+		if err != nil {
+			return nil, ArgErr(0, fmt.Errorf("%s is %v", Format(a), err))
+		}
+		return Int(n), nil
+	})
+	in.Builtin("parse-bytes text", func(_ *Interp, args []Value) (Value, error) {
+		a, err := AtomArg(args, 0)
+		if err != nil {
+			return nil, err
+		}
+		s := strings.TrimPrefix(strings.TrimSpace(string(a.Bytes)), "0x")
+		b, err := hex.DecodeString(s)
+		if err != nil {
+			return nil, ArgErr(0, fmt.Errorf("%s is not hex: write it as 0xcafe", Format(a)))
+		}
+		return Bytes(b), nil
 	})
 	in.Builtin("strlen atom", func(_ *Interp, args []Value) (Value, error) {
 		a, err := AtomArg(args, 0)

@@ -29,12 +29,18 @@ type chain interface {
 	// farm moves the chain on: seconds is 0 for one block.
 	farm(seconds uint64) (uint32, error)
 	coins(ph chia.Bytes32) ([]chia.Coin, error)
+	// coinsByHint are the unspent coins created with hint as their first
+	// memo.
+	coinsByHint(hint chia.Bytes32) ([]chia.Coin, error)
 	// record is the coin's record, and false for a coin the chain doesn't
 	// have.
 	record(id chia.Bytes32) (rpc.CoinRecord, bool, error)
 	// puzzleAndSolution is the spend of the coin, and false for a coin
 	// that isn't spent.
 	puzzleAndSolution(id chia.Bytes32) (chia.CoinSpend, bool, error)
+	// parentSpend is the spend that created coin, and false for a coin
+	// whose parent the chain hasn't seen spent, such as a minted one.
+	parentSpend(coin chia.Coin) (chia.CoinSpend, bool, error)
 	height() (uint32, error)
 	time() (uint64, error)
 }
@@ -61,6 +67,18 @@ func (s Sim) coins(ph chia.Bytes32) ([]chia.Coin, error) {
 		coins = append(coins, r.Coin)
 	}
 	return coins, nil
+}
+
+func (s Sim) coinsByHint(hint chia.Bytes32) ([]chia.Coin, error) {
+	var coins []chia.Coin
+	for _, r := range s.S.CoinRecordsByHint(hint, rpc.CoinQuery{}) {
+		coins = append(coins, r.Coin)
+	}
+	return coins, nil
+}
+
+func (s Sim) parentSpend(coin chia.Coin) (chia.CoinSpend, bool, error) {
+	return s.puzzleAndSolution(coin.ParentCoinInfo)
 }
 
 func (s Sim) record(id chia.Bytes32) (rpc.CoinRecord, bool, error) {
@@ -140,6 +158,19 @@ func CoinSpend(v lang.Value) (chia.CoinSpend, error) {
 		return chia.CoinSpend{}, err
 	}
 	return chia.NewCoinSpend(c, puzzle, solution), nil
+}
+
+// spendValue is cs as crisp sees a spend: (coin puzzle solution).
+func spendValue(cs chia.CoinSpend) (lang.Value, error) {
+	puzzle, err := FromProgram(cs.PuzzleReveal)
+	if err != nil {
+		return nil, err
+	}
+	solution, err := FromProgram(cs.Solution)
+	if err != nil {
+		return nil, err
+	}
+	return lang.List(CoinValue(cs.Coin), puzzle, solution), nil
 }
 
 func errResult(kind string, msg string) lang.Value {
@@ -357,6 +388,40 @@ func installSim(in *lang.Interp) {
 		}
 		return lang.List(vs...), nil
 	})
+	in.Builtin("chain/coins-by-hint chain hint", func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
+		c, err := chainArg(args)
+		if err != nil {
+			return nil, err
+		}
+		hint, err := bytes32Arg(args, 1)
+		if err != nil {
+			return nil, err
+		}
+		coins, err := c.coinsByHint(hint)
+		if err != nil {
+			return nil, err
+		}
+		vs := make([]lang.Value, len(coins))
+		for i, coin := range coins {
+			vs[i] = CoinValue(coin)
+		}
+		return lang.List(vs...), nil
+	})
+	in.Builtin("chain/parent-spend chain coin", func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
+		c, err := chainArg(args)
+		if err != nil {
+			return nil, err
+		}
+		coin, err := Coin(args[1])
+		if err != nil {
+			return nil, lang.ArgErr(1, err)
+		}
+		cs, ok, err := c.parentSpend(coin)
+		if err != nil || !ok {
+			return lang.Nil, err
+		}
+		return spendValue(cs)
+	})
 	in.Builtin("chain/spent? chain coin", func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
 		c, err := chainArg(args)
 		if err != nil {
@@ -385,21 +450,10 @@ func installSim(in *lang.Interp) {
 			return nil, lang.ArgErr(1, err)
 		}
 		cs, ok, err := c.puzzleAndSolution(coin.ID())
-		if err != nil {
-			return nil, err
+		if err != nil || !ok {
+			return lang.Nil, err
 		}
-		if !ok {
-			return lang.Nil, nil
-		}
-		puzzle, err := FromProgram(cs.PuzzleReveal)
-		if err != nil {
-			return nil, err
-		}
-		solution, err := FromProgram(cs.Solution)
-		if err != nil {
-			return nil, err
-		}
-		return lang.List(CoinValue(cs.Coin), puzzle, solution), nil
+		return spendValue(cs)
 	})
 	in.Builtin("chain/height chain", func(_ *lang.Interp, args []lang.Value) (lang.Value, error) {
 		c, err := chainArg(args)

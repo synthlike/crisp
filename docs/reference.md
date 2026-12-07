@@ -13,6 +13,7 @@ command.
 - [Mutation testing](#mutation-testing)
 - [Vendoring with crisp add](#vendoring-with-crisp-add)
 - [Scripts with crisp run](#scripts-with-crisp-run)
+- [Bundle files: crisp sign and crisp push](#bundle-files)
 - [Packages](#packages)
 
 ## Projects
@@ -126,7 +127,7 @@ prefix. The atom functions have CLVM's operator names.
 | --- | --- |
 | Numbers | `+ - * / mod` (floored, as CLVM's), `< > <= >=`, `=` (any values), `not` |
 | Bytes | `>s` compares atoms as bytes, as CLVM's does: `(>s 0x80 0x7f)` is `#t`, though `0x80` is the number -128 |
-| Atoms | `concat`, `substr`, `strlen`, `sha256`, `int` and `hex` (print an atom as a number or as hex), `str` (text of values) |
+| Atoms | `concat`, `substr`, `strlen`, `sha256`, `int` and `hex` (print an atom as a number or as hex), `str` (text of values), `parse-number` (text as a number: `"500"`, `"1_000"`, `"1.5xch"`), `parse-bytes` (hex text as bytes: `"0xcafe"` or `"cafe"`) |
 | Lists | `list cons first rest nil? pair? atom? length nth append reverse map filter reduce`; `member?` (by `=`); `any` and `all` (with a function that gives `#t` or `#f`); `range` (`(range 3)` is `(0 1 2)`, `(range 2 5)` is `(2 3 4)`); `sort` (`(sort list less)`, stable) |
 | Results | `ok err ok? err? unwrap` |
 | Output | `print` (shown under the test's logs), `fail` (a fault) |
@@ -137,10 +138,11 @@ prefix. The atom functions have CLVM's operator names.
 | BLS | `bls/secret-key` (a test key from a seed, which prints as `#<secret-key "alice">`), `bls/public-key`, `bls/sign`, `bls/aggregate` (signatures into one) |
 | Standard wallet | `standard/puzzle` (the standard wallet puzzle of a public key), `standard/solution` (a solution that outputs the conditions given) |
 | Simulator | `sim/new`, `sim?`, `sim/mint` |
-| Chain | Take a simulator, or in `crisp run` a network, first: `chain/push`, `chain/sign`, `chain/push-signed`, `chain/farm` (optionally after some seconds), `chain/coins` (unspent, by puzzle hash), `chain/spent?`, `chain/puzzle-and-solution` (a coin's spend, read back from a block, or `()`), `chain/height`, `chain/time`, `chain/fee-estimate` (mojos for a cost, within 60 seconds or the seconds given; 0 in a simulator) |
+| Chain | Take a simulator, or in `crisp run` a network, first: `chain/push`, `chain/sign`, `chain/push-signed`, `chain/farm` (optionally after some seconds), `chain/coins` (unspent, by puzzle hash), `chain/coins-by-hint` (unspent, created with the hint as their first memo), `chain/spent?`, `chain/parent-spend` (the spend that created a coin, or `()` for a minted one), `chain/puzzle-and-solution` (a coin's spend, read back from a block, or `()`), `chain/height`, `chain/time`, `chain/fee-estimate` (mojos for a cost, within 60 seconds or the seconds given; 0 in a simulator) |
 | Addresses | `address/encode` (a puzzle hash as an address, with a chain's prefix or one given, such as `"txch"`), `address/decode` (an address's puzzle hash) |
 | Generators | `gen/int gen/bytes gen/list gen/one-of gen/map gen/key`, for [property tests](#property-tests) |
 | Wallet | `wallet/key`, only in [`crisp run`](#scripts-with-crisp-run) |
+| Bundles | `bundle/write` (`(bundle/write chain path spends)` writes an unsigned [bundle file](#bundle-files)), `bundle/read` (a bundle file's `(spends signature)`), only in `crisp run`; paths are relative to the current directory |
 
 ### Printing
 
@@ -308,8 +310,9 @@ Keys:
 - `(wallet/key i)` is the wallet's unhardened key at index `i`, so
   `(standard/puzzle (bls/public-key (wallet/key 0)))` is the first
   address Chia's wallet shows.
-- On a network, the mnemonic comes from `CRISP_MNEMONIC`. Crisp never
-  reads keys from a file.
+- On a network, the mnemonic comes from `CRISP_MNEMONIC`. Without it,
+  crisp asks for it on the terminal, without showing what's typed.
+  Crisp never reads keys from a file.
 - In a simulator without a mnemonic, `wallet/key` gives keys of a test
   wallet anyone can make.
 
@@ -330,8 +333,40 @@ it would at the peak.
 With `-broadcast`, `chain/push` gives the node's status, `(ok "SUCCESS")`
 or `(ok "PENDING")`, or `(err (:mempool "CODE"))` when the node rejects
 the bundle. `chain/farm` waits until a block spends the coins sent since
-it last waited: it asks every 5 seconds, for up to 10 minutes. On a
+it last waited. It asks after a second, then less often, up to every 5
+seconds, for up to 10 minutes. On a
 network, `sim/mint` fails, and `chain/farm` takes no seconds.
+
+## Bundle files
+
+A spend that several people sign travels as a bundle file. A script
+writes one with `bundle/write`; each signer adds to it with
+`crisp sign`; anyone sends it with `crisp push`.
+
+```json
+{
+  "network": "testnet11",
+  "spend_bundle": { "coin_spends": [...], "aggregated_signature": "0xc000..." },
+  "signatures": [
+    { "public_key": "0x8f3a...", "message": "0x...", "signature": "0xa1b2..." }
+  ]
+}
+```
+
+`spend_bundle` is a spend bundle in Chia's RPC form, so other tools can
+read it: `jq .spend_bundle withdraw.json`. Its aggregated signature is
+the aggregate of `signatures`, one for each key and message signed so
+far.
+
+| Command | Does |
+| --- | --- |
+| `crisp sign <file>` | Checks the bundle's puzzles and conditions, prints what it spends and creates, and adds the signatures the wallet's first 100 keys can give (`-keys n` tries more), unhardened and hardened, with their synthetic keys. It skips signatures the file already has, and lists the ones still missing, with the coin each is for. |
+| `crisp push <file>` | Refuses a bundle with missing signatures, then checks it as `crisp run` checks a push on a network: a dry run, unless `-broadcast`. It exits 1 if the bundle is turned down. |
+
+Both take the network from the file. `-network` must agree with it, and
+is needed for a spend bundle in Chia's own form, which says no network.
+`crisp sign` needs no network access. `crisp push` takes `-rpc`,
+`-broadcast` and `-mainnet` as `crisp run` does.
 
 ## Packages
 

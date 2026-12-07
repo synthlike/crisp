@@ -302,10 +302,50 @@ bundle e45a4682...1584 on testnet11: dry run, not sent
 Dry run: 1 bundle validated against testnet11; nothing was sent. Add -broadcast to send it.
 ```
 
-Keys come only from `CRISP_MNEMONIC`, never from a file.
+Keys come from `CRISP_MNEMONIC`, or crisp asks for the mnemonic on the
+terminal without showing it. It never reads keys from a file.
 `(wallet/key 0)` gives the key behind the first address Chia's wallet
 shows. Broadcasting on mainnet needs `-mainnet` as well as
-`-broadcast`.
+`-broadcast`. Scripts read their arguments with `parse-number` (`500`,
+`1.5xch`) and `parse-bytes` (`0xcafe`).
+
+### When several people sign
+
+A spend that needs several owners' signatures, such as a multisig
+withdrawal, can't be signed on one machine. The script writes the
+bundle to a file instead of pushing it:
+
+```lisp
+(bundle/write chain "withdraw.json" spends)
+```
+
+Each owner then adds their signatures with their own mnemonic, and
+anyone sends the result:
+
+```sh
+crisp sign withdraw.json            # one owner, on their machine
+crisp sign withdraw.json            # another, on theirs
+crisp push -broadcast withdraw.json
+```
+
+`crisp sign` prints what the bundle spends and creates before it signs,
+refuses a bundle that doesn't validate, and says which signatures are
+still missing. Here, the first of two signers signs `pay.json`:
+
+```text
+bundle 143f1897...bc66 on testnet11: to sign
+  spends  a6472c45...5964  1000
+  spends  0e16a32d...29d6  1000
+  creates 68035e66...931e  1000  to txch1v84qsqlcs56j8dmh6s22eccnpn2d87fdutxhl7rftseh67wzamhqvh0z8j
+  creates 66648c4d...1804  1000  to txch1v84qsqlcs56j8dmh6s22eccnpn2d87fdutxhl7rftseh67wzamhqvh0z8j
+  fee 0, cost 15288188
+
+Added 1 signature to pay.json.
+It still needs 1: 0xb32c751a...8122 (for coin 0e16a32d...29d6)
+```
+
+The file records who has signed, so signing twice does no harm, and it
+records the network, so a signature can't go to the wrong one.
 
 ## In CI
 
@@ -327,6 +367,8 @@ a failing test, a changed cost, or a surviving mutant.
 | `crisp snapshot` | Records test costs. `-check` fails on a change. |
 | `crisp add -from <source> <puzzle...>` | Copies puzzles from a folder or Git URL. |
 | `crisp run <script> [arg...]` | Runs a script in a simulator, or on a network with `-network`. |
+| `crisp sign <bundle.json>` | Adds your wallet's signatures to a bundle file. |
+| `crisp push <bundle.json>` | Sends a signed bundle file: a dry run unless `-broadcast`. |
 | `crisp fmt [path...]` | Indents Crisp files. `-check` only reports. |
 | `crisp eval <code>` | Evaluates one expression: `crisp eval '(run (compile "(mod (X) (* X 2))") (list 21))'` prints `(ok 42)`. |
 
